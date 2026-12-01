@@ -77,6 +77,20 @@ test('only the address nginx added counts, not one the visitor wrote into the he
   assert.strictEqual((await guess(s.base, CODE, '203.0.113.20')).status, 429);
 }));
 
+test('30 wrong passcodes from anywhere pause typed passcodes, but keys and links still work', () => withServer(null, withCode, async s => {
+  const key = await unlock(CODE, s.base);
+  const auth = { 'X-Group-Key': key };
+  const { id } = await (await post('/api/people', { name: 'Ann' }, s.base, auth)).json();
+  const { link } = await (await post(`/api/people/${id}/link`, {}, s.base, auth)).json();
+  // 3 wrong from each of 10 addresses: no one address is locked, but together they make 30.
+  for (let a = 0; a < 10; a++) for (let i = 0; i < 3; i++) assert.strictEqual((await guess(s.base, 'guess' + i, '203.0.113.' + a)).status, 401);
+  const paused = await guess(s.base, CODE, '198.51.100.50');
+  assert.strictEqual(paused.status, 429);
+  assert.strictEqual((await paused.json()).error, 'Too many tries. Try again later.');
+  assert.strictEqual((await fetch(s.base + '/api/data', { headers: auth })).status, 200);
+  assert.strictEqual((await post(`/api/links/${link}`, {}, s.base)).status, 200);
+}));
+
 test('HEAD requests get the same answer as GET, for uptime monitors', async () => {
   const r = await fetch(base + '/', { method: 'HEAD' });
   assert.strictEqual(r.status, 200);

@@ -283,17 +283,23 @@ function clientIp(req) {
 }
 
 const failures = new Map(); // ip -> {count, until}
+let wrongAll = { count: 0, until: 0 }; // wrong passcodes from every address, in the hour that started with the first
 // The one place a typed passcode is checked: the group it opens, or an error. Ten wrong ones lock that address for ten minutes.
+// Thirty wrong ones in an hour, from anywhere, pause typing passcodes on the whole server until that hour ends.
+// Devices that already have a key, and personal links, keep working.
 function unlock(req, code) {
   const ip = clientIp(req);
   const f = failures.get(ip);
   if (f && f.count >= 10 && Date.now() < f.until) throw new HttpError(429, 'Too many wrong passcodes. Try again in a few minutes.');
+  if (wrongAll.count >= 30 && Date.now() < wrongAll.until) throw new HttpError(429, 'Too many tries. Try again later.');
   const g = groupByCode(code);
   if (!g) {
     if (normCode(code)) {
       if (failures.size > 1000) for (const [k, v] of failures) if (Date.now() >= v.until) failures.delete(k);
       const n = f && Date.now() < f.until ? f.count + 1 : 1;
       failures.set(ip, { count: n, until: Date.now() + 10 * 60 * 1000 });
+      if (Date.now() >= wrongAll.until) wrongAll = { count: 0, until: Date.now() + 60 * 60 * 1000 };
+      wrongAll.count++;
     }
     throw new HttpError(401, "That passcode didn't work.");
   }
