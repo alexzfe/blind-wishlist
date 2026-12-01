@@ -43,7 +43,7 @@ From CLAUDE.md: Node 22+ standard library only, `node:test`, `public/` served as
    - their own name.
 3. On "Create", the server makes the passcode as **`<word>-<number>`**, for example `garcia-17`:
    - the number is **small, 1 to 99**,
-   - it **skips problematic numbers** (Alex named 69 and 88). The builder keeps a short skip list: 14, 18, 28, 69, 88 (hate-symbol and crude numbers), and 13 (unlucky). *(Skip list beyond 69 and 88 is my call.)*
+   - it **skips only 4 and 13**, the unlucky numbers (Alex's call). Every other number can come up.
    - the number is **picked at random among the free ones** for that word, so starting a group never hints at which numbers other groups have. If all are used, it goes past 99. **The person never sees a "taken" message.** *(Random pick is my call.)*
 4. The screen then shows their passcode, says to keep it for typing on other devices, and explains that **tapping "Nobody" 5 times** turns on admin mode, where they'll find their invite link and passcode again.
 5. They land in their new, empty group, signed in as themselves, **with admin mode off**.
