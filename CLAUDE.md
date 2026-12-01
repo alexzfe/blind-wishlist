@@ -8,6 +8,6 @@ What simple means here:
 - **No build step.** `public/` is served exactly as written: plain HTML, CSS and JavaScript.
 - **One process, one JSON file.** Storage stays `data/wishlists.json`.
 - **Self-contained.** The page loads fonts, images and scripts from this server only, with no outside calls.
-- **Family trust.** One shared passcode guards the whole site. Everyone with it can still change everything through the server, and that's intended. To avoid accidents, the page hides renaming and removing people, and adding or editing wishes on other people's lists, unless admin mode is on (5 taps on "Nobody").
+- **Group trust.** Each group has one shared passcode, and groups never see each other: a group's key opens only that group's lists. Everyone with a group's passcode can still change everything in that group through the server, and that's intended. To avoid accidents, the page hides renaming and removing people, and adding or editing wishes on other people's lists, unless admin mode is on (5 taps on "Nobody").
 
 When a fix or feature has a simple version and a thorough one, build the simple one and mention the thorough one to the user. If something can't be done without a package, a build step, a database or a new service, stop and ask before adding it.

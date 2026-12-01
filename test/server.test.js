@@ -9,7 +9,7 @@ const path = require('node:path');
 const net = require('node:net');
 
 const CODE = 'right-code';
-let server, base, dir;
+let server, base, dir, KEY;
 
 function freePort() {
   return new Promise(resolve => {
@@ -32,9 +32,23 @@ async function start(env, dataDir) {
 }
 const exited = proc => new Promise(resolve => proc.on('exit', code => resolve(code)));
 
+const post = (p, body, b = base, headers = {}) =>
+  fetch(b + p, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body || {}) });
+// Trades a passcode for the group's key, the way the page does once per device.
+const unlock = async (code = CODE, b = base) => (await (await post('/api/unlock', { code }, b)).json()).key;
+
+// Runs fn against a server of its own, on a data folder that holds `file` (if given). env says what the server is told.
+async function withServer(file, env, fn) {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'wishlist-test-'));
+  if (file) fs.writeFileSync(path.join(d, 'wishlists.json'), JSON.stringify(file));
+  const s = await start(env, d);
+  try { await fn(s, d); } finally { s.proc.kill(); fs.rmSync(d, { recursive: true, force: true }); }
+}
+
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wishlist-test-'));
   ({ proc: server, base } = await start({ FAMILY_CODE: CODE }, dir));
+  KEY = (await (await post('/api/unlock', { code: CODE })).json()).key;
 }, { timeout: 5000 });
 
 after(() => {
@@ -43,25 +57,25 @@ after(() => {
 });
 
 // A visitor behind the reverse proxy, as nginx sends them: real address last in X-Forwarded-For.
-function getData(code, visitor) {
-  return fetch(base + '/api/data', { headers: { 'X-Family-Code': code, 'X-Forwarded-For': visitor } });
-}
+// Each of these tests has a server of its own, so their wrong guesses can't add up to a lock on the whole server.
+const guess = (b, code, visitor) => post('/api/unlock', { code }, b, { 'X-Forwarded-For': visitor });
+const withCode = { FAMILY_CODE: CODE };
 
-test('wrong passcodes from one visitor behind the proxy do not lock out the rest of the family', async () => {
-  for (let i = 0; i < 10; i++) assert.strictEqual((await getData('guess' + i, '203.0.113.5')).status, 401);
-  assert.strictEqual((await getData(CODE, '198.51.100.7')).status, 200);
-});
+test('wrong passcodes from one visitor behind the proxy do not lock out the rest of the group', () => withServer(null, withCode, async s => {
+  for (let i = 0; i < 10; i++) assert.strictEqual((await guess(s.base, 'guess' + i, '203.0.113.5')).status, 401);
+  assert.strictEqual((await guess(s.base, CODE, '198.51.100.7')).status, 200);
+}));
 
-test('a visitor who keeps guessing is still locked out, even with the right code', async () => {
-  for (let i = 0; i < 10; i++) await getData('guess' + i, '203.0.113.9');
-  assert.strictEqual((await getData(CODE, '203.0.113.9')).status, 429);
-});
+test('a visitor who keeps guessing is still locked out, even with the right code', () => withServer(null, withCode, async s => {
+  for (let i = 0; i < 10; i++) await guess(s.base, 'guess' + i, '203.0.113.9');
+  assert.strictEqual((await guess(s.base, CODE, '203.0.113.9')).status, 429);
+}));
 
-test('only the address nginx added counts, not one the visitor wrote into the header', async () => {
+test('only the address nginx added counts, not one the visitor wrote into the header', () => withServer(null, withCode, async s => {
   // A visitor can send their own X-Forwarded-For; nginx appends the real address after it.
-  for (let i = 0; i < 10; i++) await getData('guess' + i, '1.2.3.' + i + ', 203.0.113.20');
-  assert.strictEqual((await getData(CODE, '203.0.113.20')).status, 429);
-});
+  for (let i = 0; i < 10; i++) await guess(s.base, 'guess' + i, '1.2.3.' + i + ', 203.0.113.20');
+  assert.strictEqual((await guess(s.base, CODE, '203.0.113.20')).status, 429);
+}));
 
 test('HEAD requests get the same answer as GET, for uptime monitors', async () => {
   const r = await fetch(base + '/', { method: 'HEAD' });
@@ -80,28 +94,28 @@ test('the icon for phone home screens and browser tabs is served', async () => {
 });
 
 test('a personal link works once, and asking for it again before then gives the same link', async () => {
-  const h = { 'Content-Type': 'application/json', 'X-Family-Code': CODE };
-  const post = (p, body) => fetch(base + p, { method: 'POST', headers: h, body: JSON.stringify(body || {}) });
-  const { id } = await (await post('/api/people', { name: 'Rose' })).json();
-  const { link } = await (await post(`/api/people/${id}/link`)).json();
-  assert.strictEqual((await (await post(`/api/people/${id}/link`)).json()).link, link);
+  const h = { 'Content-Type': 'application/json', 'X-Group-Key': KEY };
+  const send = (p, body) => post(p, body, base, { 'X-Group-Key': KEY });
+  const { id } = await (await send('/api/people', { name: 'Rose' })).json();
+  const { link } = await (await send(`/api/people/${id}/link`)).json();
+  assert.strictEqual((await (await send(`/api/people/${id}/link`)).json()).link, link);
   assert.ok(!JSON.stringify(await (await fetch(base + '/api/data', { headers: h })).json()).includes(link), 'the secret is not shown to everyone');
 
-  // Opened on a new phone that has no passcode yet: the link alone signs it in, and hands over the passcode.
-  const use = () => fetch(base + `/api/links/${link}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  // Opened on a new phone that has no passcode yet: the link alone signs it in, and hands over the group's key.
+  const use = () => post(`/api/links/${link}`, {});
   const first = await use();
-  assert.deepStrictEqual(await first.json(), { personId: id, code: CODE });
+  assert.deepStrictEqual(await first.json(), { key: KEY, personId: id });
   const again = await use();
   assert.strictEqual(again.status, 410);
-  assert.ok(!JSON.stringify(await again.json()).includes(CODE), 'a used link gives nothing away');
-  assert.notStrictEqual((await (await post(`/api/people/${id}/link`)).json()).link, link, 'a used link is replaced by a new one');
+  assert.ok(!JSON.stringify(await again.json()).includes(KEY), 'a used link gives nothing away');
+  assert.notStrictEqual((await (await send(`/api/people/${id}/link`)).json()).link, link, 'a used link is replaced by a new one');
 });
 
-test('in production the server refuses to start without a passcode', async () => {
+test('with no groups and no FAMILY_CODE the server refuses to start, in any environment', async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'wishlist-test-'));
-  const proc = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
-    stdio: 'ignore', env: { ...process.env, NODE_ENV: 'production', FAMILY_CODE: '', PORT: String(await freePort()), DATA_FILE: path.join(d, 'w.json') }
-  });
+  const env = { ...process.env, FAMILY_CODE: '', PORT: String(await freePort()), DATA_FILE: path.join(d, 'w.json') };
+  delete env.NODE_ENV; // not "production": the rule holds everywhere
+  const proc = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { stdio: 'ignore', env });
   const code = await Promise.race([exited(proc), new Promise(r => setTimeout(() => { proc.kill(); r('still running'); }, 3000))]);
   fs.rmSync(d, { recursive: true, force: true });
   assert.strictEqual(code, 1);
@@ -123,7 +137,7 @@ test('the lists survive a restart, and only the last 14 daily backups are kept',
   for (let i = 1; i <= 15; i++) fs.writeFileSync(path.join(d, 'backups', `wishlists-2020-01-${String(i).padStart(2, '0')}.json`), '{}');
   const s = await start({ FAMILY_CODE: CODE }, d);
   try {
-    const h = { 'Content-Type': 'application/json', 'X-Family-Code': CODE };
+    const h = { 'Content-Type': 'application/json', 'X-Group-Key': await unlock(CODE, s.base) };
     const data = await (await fetch(s.base + '/api/data', { headers: h })).json();
     assert.deepStrictEqual(data.data.people.map(p => p.name), ['Ana']);
     assert.strictEqual((await fetch(s.base + '/api/people', { method: 'POST', headers: h, body: JSON.stringify({ name: 'Ben' }) })).status, 200);
@@ -137,9 +151,9 @@ test('the lists survive a restart, and only the last 14 daily backups are kept',
 /* ---------- "Got a gift" checks ---------- */
 
 // The viewer says who they are with X-Viewer, the same id the page keeps as "me".
-const as = (viewer) => ({ 'Content-Type': 'application/json', 'X-Family-Code': CODE, 'X-Viewer': viewer || '' });
-const dataAs = async (viewer, b = base) => (await (await fetch(b + '/api/data', { headers: as(viewer) })).json()).data;
-const gotGift = (viewer, id, value, b = base) => fetch(b + `/api/people/${id}/got-gift`, { method: 'POST', headers: as(viewer), body: JSON.stringify({ value }) });
+const as = (viewer, key = KEY) => ({ 'Content-Type': 'application/json', 'X-Group-Key': key, 'X-Viewer': viewer || '' });
+const dataAs = async (viewer, b = base, key = KEY) => (await (await fetch(b + '/api/data', { headers: as(viewer, key) })).json()).data;
+const gotGift = (viewer, id, value, b = base, key = KEY) => fetch(b + `/api/people/${id}/got-gift`, { method: 'POST', headers: as(viewer, key), body: JSON.stringify({ value }) });
 const addPerson = async (name, b = base) => (await (await fetch(b + '/api/people', { method: 'POST', headers: as(''), body: JSON.stringify({ name }) })).json()).id;
 
 test('a "got a gift" check can be set and unset, and setting it twice keeps one', async () => {
@@ -193,11 +207,12 @@ test('a data file from before checks existed still loads, and checks then work a
   fs.writeFileSync(path.join(d, 'wishlists.json'), JSON.stringify({ people: [{ id: 'p1', name: 'Ana', createdAt: 1 }, { id: 'p2', name: 'Ben', createdAt: 2 }], items: [] }));
   let s = await start({ FAMILY_CODE: CODE }, d);
   try {
-    assert.deepStrictEqual((await dataAs('p1', s.base)).gotGift, []);
-    assert.strictEqual((await gotGift('p1', 'p2', true, s.base)).status, 200);
+    const key = await unlock(CODE, s.base);
+    assert.deepStrictEqual((await dataAs('p1', s.base, key)).gotGift, []);
+    assert.strictEqual((await gotGift('p1', 'p2', true, s.base, key)).status, 200);
     s.proc.kill(); await exited(s.proc);
     s = await start({ FAMILY_CODE: CODE }, d);
-    assert.deepStrictEqual((await dataAs('p1', s.base)).gotGift, ['p2'], 'checks survive a restart');
+    assert.deepStrictEqual((await dataAs('p1', s.base, key)).gotGift, ['p2'], 'checks survive a restart');
   } finally { s.proc.kill(); fs.rmSync(d, { recursive: true, force: true }); }
 });
 
@@ -208,3 +223,134 @@ test('renaming a person keeps the checks on them and the checks they made', asyn
   assert.deepStrictEqual((await dataAs(jo)).gotGift, [kai]);
   assert.deepStrictEqual((await dataAs(kai)).gotGift, [jo]);
 });
+
+
+/* ---------- Groups ---------- */
+
+// Two groups in one data file, as a server with two families would have.
+const A = { id: 'gA', name: 'Alpha', code: 'alpha-1', key: 'key-of-alpha', createdAt: 1 };
+const B = { id: 'gB', name: 'Bravo', code: 'bravo-2', key: 'key-of-bravo', createdAt: 2 };
+const person = (id, groupId, name) => ({ id, groupId, name, createdAt: 1 });
+const wish = (id, personId, title) => ({ id, personId, title, url: '', notes: '', purchased: false, createdAt: 1 });
+const twoGroups = () => ({
+  groups: [A, B],
+  people: [person('a1', 'gA', 'Ann'), person('a2', 'gA', 'Abe'), person('b1', 'gB', 'Bea'), person('b2', 'gB', 'Ben')],
+  items: [wish('ia1', 'a1', 'Kite'), wish('ib1', 'b1', 'Secret boat'), wish('ib2', 'b2', 'Hidden drum')],
+  gotGift: { a1: ['a2'], b1: ['b2'] },
+  starts: []
+});
+const noCode = { FAMILY_CODE: '' }; // a file that already has groups needs no FAMILY_CODE
+
+test('an old single-family file becomes the group "Family" with FAMILY_CODE as its passcode, and its people, wishes, checks and unused links still work', async () => {
+  const old = {
+    people: [{ id: 'p1', name: 'Ana', createdAt: 1, link: 'tok1' }, { id: 'p2', name: 'Ben', createdAt: 2 }],
+    items: [wish('i1', 'p2', 'Kite')],
+    gotGift: { p1: ['p2'] }
+  };
+  await withServer(old, withCode, async (s, d) => {
+    const r = await post('/api/unlock', { code: '  ' + CODE.toUpperCase() + ' ' }, s.base); // case and surrounding spaces don't matter
+    assert.strictEqual(r.status, 200);
+    const { key, name } = await r.json();
+    assert.strictEqual(name, 'Family');
+    const data = await dataAs('p1', s.base, key);
+    assert.deepStrictEqual(data.group, { name: 'Family', code: CODE });
+    assert.deepStrictEqual(data.people.map(p => p.name), ['Ana', 'Ben']);
+    assert.deepStrictEqual(data.items.map(i => i.title), ['Kite']);
+    assert.deepStrictEqual(data.gotGift, ['p2']);
+    assert.deepStrictEqual(await (await post('/api/links/tok1', {}, s.base)).json(), { key, personId: 'p1' });
+
+    const saved = JSON.parse(fs.readFileSync(path.join(d, 'wishlists.json'), 'utf8'));
+    assert.strictEqual(saved.groups.length, 1);
+    assert.ok(saved.people.every(p => p.groupId === saved.groups[0].id));
+    const copies = fs.readdirSync(path.join(d, 'backups'));
+    assert.strictEqual(copies.length, 1, 'the old file was copied before it changed');
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(d, 'backups', copies[0]), 'utf8')), old);
+
+    // The key was saved at once, and FAMILY_CODE is only ever used to make the first group.
+    s.proc.kill(); await exited(s.proc);
+    const again = await start(noCode, d);
+    try { assert.strictEqual((await dataAs('p1', again.base, key)).group.name, 'Family'); } finally { again.proc.kill(); }
+  });
+});
+
+test('a wrong passcode gets 401 and gives no key; no key or a made-up key gets 401 on /api/data', async () => {
+  const wrong = await post('/api/unlock', { code: 'not-it' });
+  assert.strictEqual(wrong.status, 401);
+  assert.deepStrictEqual(await wrong.json(), { error: "That passcode didn't work." });
+  for (const headers of [{}, { 'X-Group-Key': 'made-up' }, { 'X-Group-Key': CODE }]) { // the passcode itself is not a key
+    const r = await fetch(base + '/api/data', { headers });
+    assert.strictEqual(r.status, 401);
+    assert.deepStrictEqual(await r.json(), { error: 'Please enter the passcode.' });
+  }
+  assert.strictEqual((await post('/api/people', { name: 'Nobody' })).status, 401);
+});
+
+test("one group can never read or change another group's people, wishes or checks", () => withServer(twoGroups(), noCode, async (s, d) => {
+  const file = path.join(d, 'wishlists.json');
+  const asA = (method, p, body, viewer) => fetch(s.base + p, { method, headers: as(viewer, A.key), body: method === 'GET' ? undefined : JSON.stringify(body || {}) });
+  const mine = JSON.stringify(await (await asA('GET', '/api/data')).json());
+  for (const secret of ['Bea', 'Ben', 'Bravo', 'bravo-2', B.key, 'Secret boat', 'Hidden drum']) assert.ok(!mine.includes(secret), secret + ' must not reach group A');
+
+  const before = fs.readFileSync(file, 'utf8');
+  const attempts = [
+    ['PATCH', '/api/people/b1', { name: 'Hacked' }],
+    ['DELETE', '/api/people/b1'],
+    ['POST', '/api/items', { personId: 'b1', title: 'Planted' }],
+    ['PATCH', '/api/items/ib1', { title: 'Hacked' }],
+    ['DELETE', '/api/items/ib1'],
+    ['POST', '/api/items/ib1/purchased', { value: true }],
+    ['POST', '/api/people/b2/got-gift', { value: true }, 'a1'], // one of ours checking one of theirs
+    ['POST', '/api/people/a2/got-gift', { value: true }, 'b1'], // one of theirs checking one of ours
+    ['POST', '/api/people/b1/link']
+  ];
+  for (const [method, p, body, viewer] of attempts) assert.strictEqual((await asA(method, p, body, viewer)).status, 404, method + ' ' + p);
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), before, 'nothing was saved, so the file is byte-for-byte the same');
+  assert.deepStrictEqual((await dataAs('b1', s.base, A.key)).gotGift, [], "a person of group B as X-Viewer sees none of B's checks");
+
+  const theirs = await dataAs('b1', s.base, B.key);
+  assert.deepStrictEqual(theirs.people.map(p => p.name), ['Bea', 'Ben']);
+  assert.deepStrictEqual(theirs.items.map(i => i.title), ['Secret boat', 'Hidden drum']);
+  assert.deepStrictEqual(theirs.gotGift, ['b2']);
+}));
+
+// A group's own file full to the brim: the limits count each group on its own.
+const addTo = (s, key, p, body) => post(p, body, s.base, { 'X-Group-Key': key });
+
+test('the 200-people limit counts each group on its own', () => {
+  const full = { ...twoGroups(), people: [person('b1', 'gB', 'Bea')], items: [], gotGift: {} };
+  for (let i = 0; i < 200; i++) full.people.push(person('a' + i, 'gA', 'Person ' + i));
+  return withServer(full, noCode, async s => {
+    assert.strictEqual((await addTo(s, A.key, '/api/people', { name: 'One too many' })).status, 400);
+    assert.strictEqual((await addTo(s, B.key, '/api/people', { name: 'Fine' })).status, 200);
+  });
+});
+
+test('the 5000-wish limit counts each group on its own', () => {
+  const full = { ...twoGroups(), items: [], gotGift: {} };
+  for (let i = 0; i < 5000; i++) full.items.push(wish('w' + i, 'a1', 'Wish ' + i));
+  return withServer(full, noCode, async s => {
+    assert.strictEqual((await addTo(s, A.key, '/api/items', { personId: 'a1', title: 'One too many' })).status, 400);
+    assert.strictEqual((await addTo(s, B.key, '/api/items', { personId: 'b1', title: 'Fine' })).status, 200);
+  });
+});
+
+test("a personal link switches a device from another group, but a device already signed in to the link's group is refused and the link stays unused", () => withServer(twoGroups(), noCode, async s => {
+  const link = async id => (await (await addTo(s, A.key, `/api/people/${id}/link`)).json()).link;
+  const use = (token, body) => post(`/api/links/${token}`, body, s.base);
+
+  // A phone signed in to B opens a link for a person in A: it switches over.
+  const first = await link('a1');
+  const switched = await use(first, { key: B.key, me: 'b1' });
+  assert.strictEqual(switched.status, 200);
+  assert.deepStrictEqual(await switched.json(), { key: A.key, personId: 'a1' });
+  assert.strictEqual((await use(first, {})).status, 410, 'and the link is used up');
+
+  // A phone already signed in to A is told so, and the link still works for someone else.
+  const second = await link('a2');
+  const refused = await use(second, { key: A.key, me: 'a1' });
+  assert.strictEqual(refused.status, 409);
+  assert.deepStrictEqual(await refused.json(), { error: 'already signed in' });
+  const fresh = await use(second, {});
+  assert.strictEqual(fresh.status, 200);
+  assert.deepStrictEqual(await fresh.json(), { key: A.key, personId: 'a2' });
+}));
