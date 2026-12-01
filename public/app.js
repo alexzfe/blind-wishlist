@@ -18,6 +18,8 @@ let linkToken = params.get('link') || '';
 let linkNote = '';
 // An invite link (/?join=<key>) opens its group on this device without the passcode, switching groups if need be.
 let joinKey = params.get('join') || '';
+// A start-a-group link (/?start=<token>) opens the "Start your group" screen. It works once, for a new group.
+let startToken = params.get('start') || '';
 function dropParams() { history.replaceState(null, '', location.pathname + location.hash); }
 function dropLink() { linkToken = ''; dropParams(); }
 // The group's key, which this device got once for the passcode (or from a link) and sends with every request.
@@ -168,6 +170,7 @@ async function useJoin() {
 }
 
 async function start() {
+  if (startToken && await useStart()) return;
   // A phone from before groups kept the typed passcode. Trade it for the key once, so it opens as before without asking.
   const old = store.get('wishlist.code');
   if (old && !key) {
@@ -194,6 +197,8 @@ const nameOf = id => (people.find(p => p.id === id) || {}).name;
 
 function render() {
   $('adminOff').hidden = !admin;
+  $('adminBox').hidden = !admin || !loaded;
+  $('abCode').textContent = group.code;
   if (!loaded) return;
   document.querySelector('h1').textContent = document.title = `${group.name} Wishlists`;
   if (me && !nameOf(me)) { me = ''; store.set('wishlist.me', ''); gotGift.clear(); opened.clear(); }
@@ -350,16 +355,25 @@ function showNote(text) {
 $('adminOff').addEventListener('click', () => { setAdmin(false); $('meChange').focus(); });
 function setAdmin(on) { admin = on; store.set('wishlist.admin', on ? '1' : ''); showNote(''); render(); }
 
+function showLink(title, body, url) {
+  $('lTitle').textContent = title; $('lBody').textContent = body; $('lUrl').value = url;
+  $('lCopy').textContent = 'Copy link';
+  $('dlgLink').showModal();
+}
 // The personal link for someone: send it to them and their device knows who they are straight away.
 async function openLink(p) {
   const r = await write('POST', `/api/people/${encodeURIComponent(p.id)}/link`);
   if (!r) return;
-  $('lTitle').textContent = `${p.name}'s personal link`;
-  $('lBody').textContent = `Send this to ${p.name} only. It works once: the first phone or tablet to open it is signed in as ${p.name}, and then the link stops working. They won't need the passcode.`;
-  $('lUrl').value = `${location.origin}/?link=${encodeURIComponent(r.link)}`;
-  $('lCopy').textContent = 'Copy link';
-  $('dlgLink').showModal();
+  showLink(`${p.name}'s personal link`, `Send this to ${p.name} only. It works once: the first phone or tablet to open it is signed in as ${p.name}, and then the link stops working. They won't need the passcode.`,
+    `${location.origin}/?link=${encodeURIComponent(r.link)}`);
 }
+// The admin box: this group's invite link (for good), and one-time links for another family to start their own group.
+$('abInvite').addEventListener('click', () => showLink('Invite link', "Send this to people in your group. It opens your group's lists without the passcode, and they tap their name. It keeps working, so share it only with your group.",
+  `${location.origin}/?join=${encodeURIComponent(key)}`));
+$('abStart').addEventListener('click', async () => {
+  const r = await write('POST', '/api/starts');
+  if (r) showLink('Start-a-group link', "Send this to someone who wants their own group. It works once: they name the group and get its own passcode. They'll never see this group.", `${location.origin}/?start=${encodeURIComponent(r.token)}`);
+});
 $('lCopy').addEventListener('click', () => {
   navigator.clipboard.writeText($('lUrl').value).then(() => { $('lCopy').textContent = 'Copied!'; }, () => { $('lUrl').select(); $('lCopy').textContent = 'Select it and copy'; });
 });
@@ -438,6 +452,44 @@ document.addEventListener('click', async ev => {
       write('POST', `/api/items/${encodeURIComponent(it.id)}/purchased`, { value: false });
   }
 });
+
+/* ---------- starting a group ---------- */
+
+// Covers the whole screen, like "Who are you?", until the new group is made and opened. Says whether it opened.
+let starting = '', made = null; // the start link being used, and the new group once the server has made it
+async function useStart() {
+  const t = startToken; startToken = '';
+  try {
+    const { suggestion } = await api('GET', `/api/starts/${encodeURIComponent(t)}`, undefined, '');
+    dropParams();
+    starting = t;
+    $('sgWord').value = suggestion;
+    $('dlgStart').showModal(); $('sgTitle').focus();
+    return true;
+  } catch (e) {
+    if (e.status !== 410) { $('hint').textContent = "Couldn't check the start-a-group link just now. Reload the page to try again."; return true; } // the link stays in the address bar for the reload
+    dropParams(); // a used link leaves this device as it was
+    if (key) showErr(e.message); else askCode(e.message);
+    return false;
+  }
+}
+$('startForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const b = $('sgCreate');
+  if (b.disabled) return; // a second tap would try the used link again
+  b.disabled = true; $('sgNote').textContent = '';
+  try {
+    made = await api('POST', `/api/starts/${encodeURIComponent(starting)}`, { name: $('sgName').value, word: $('sgWord').value, you: $('sgYou').value }, '');
+    $('sgCode').textContent = made.code;
+    $('startForm').hidden = true; $('startDone').hidden = false; $('sdTitle').focus();
+  } catch (err) {
+    $('sgNote').textContent = err.status === 400 ? err.message : err.status === 410 ? err.message + ' Reload the page to go back.' : "Couldn't reach the server. Check your connection and try again.";
+  } finally { b.disabled = false; }
+});
+$('sgOpen').addEventListener('click', () => { starting = ''; $('dlgStart').close(); switchGroup(made.key, made.personId); });
+// Escape can't skip it. If the browser closes it anyway, open it again.
+$('dlgStart').addEventListener('cancel', e => e.preventDefault());
+$('dlgStart').addEventListener('close', () => { if (starting) setTimeout(() => $('dlgStart').showModal()); });
 
 start();
 // Pick up other people's changes every 15 seconds while the page is open and visible.

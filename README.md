@@ -21,9 +21,19 @@ Each phone, tablet or computer remembers who is using it. The first time someone
 
 ### Personal links (optional)
 
-To spare someone the "Who are you?" step, tap the link icon on their card and send them the link it shows. The first device to open it is signed in as that person. Then the link stops working, so a forwarded copy can't sign anyone else in. If the wrong person opens it first, the right person sees "already used" and can tap their name or ask for a new link. A device that already knows who it is ignores personal links, so a link opened there by mistake stays unused.
+To spare someone the "Who are you?" step, tap the link icon on their card and send them the link it shows. The first device to open it is signed in as that person. Then the link stops working, so a forwarded copy can't sign anyone else in. If the wrong person opens it first, the right person sees "already used" and can tap their name or ask for a new link. A device already signed in to the link's group ignores it, so a link opened there by mistake stays unused. A link from another group moves the device to that group (see Groups).
 
-The link also stands in for the family passcode, so they don't need to type it: using the link saves the passcode on their device. Once used, the link is worth nothing, so a forwarded copy still has to ask for the passcode. Until a link is used, the button keeps showing the same one, and after it's used the button makes a new one. Opening a link in a chat app's preview doesn't use it up.
+The link also stands in for the passcode, so they don't need to type it: using the link opens the group on their device for good. Once used, the link is worth nothing, so a forwarded copy still has to ask for the passcode. Until a link is used, the button keeps showing the same one, and after it's used the button makes a new one. Opening a link in a chat app's preview doesn't use it up.
+
+## Groups
+
+One server can hold several groups, for example your family and a friend's. Each group has its own lists, its own passcode and its own people, and groups never see each other: a group's passcode opens only that group's lists.
+
+- **Starting a group.** In admin mode, tap "Start-a-group link" and send the link to someone who wants their own group. It works once: they name the group, pick a word for its passcode and write their own name, and they're in. Their passcode is their word and a number, like `garcia-17`. They never see your group.
+- **Inviting people.** In admin mode, the box at the top shows your group's passcode and an "Invite link". The invite link opens your group's lists on any phone without the passcode, at "Who are you?". It keeps working, so share it only with your group.
+- **Passcodes** are a word and a number from 1 to 99 (never 4 or 13), like `garcia-17`. Typing them ignores upper and lower case.
+- **Guessing is slowed down.** After 10 wrong passcodes an address is locked out for 10 minutes. After 30 wrong passcodes in an hour from everyone together, typing a passcode is paused until the hour is up ("Too many tries. Try again later."). Invite and personal links keep working during a pause.
+- **Someone in two groups** is two separate people, one in each. A phone is in one group at a time: opening an invite or personal link from the other group switches it over. To go back, open a link from the first group.
 
 ## Got a gift
 
@@ -41,15 +51,14 @@ This is to avoid accidents and clutter, not security: anyone with the passcode c
 
 ## Settings
 
-All settings are optional environment variables.
+All settings are environment variables. Only `FAMILY_CODE` is needed, and only the first time.
 
 | Variable      | Default                  | What it does |
 |---------------|--------------------------|--------------|
-| `FAMILY_CODE` | (none)                   | A shared passcode. Each device asks for it once. **Strongly recommended on a public server.** Without it, anyone who finds the address can see and edit the lists. Pick a few random words (like `maple-sled-cocoa-42`), not a short PIN: after 10 wrong tries an address is locked out for 10 minutes, but someone with many addresses can keep guessing. |
+| `FAMILY_CODE` | (none)                   | The passcode of the first group, named "Family". It's only read when the data file has no groups yet, which is the first start (or the first start after updating from a version without groups, when the existing lists become "Family"). After that every group's passcode lives in the data file, and changing this does nothing. With no groups and no `FAMILY_CODE`, the server refuses to start. Pick a few random words (like `maple-sled-cocoa-42`), not a short PIN. |
 | `PORT`        | `3000`                   | Port to listen on. |
 | `HOST`        | `0.0.0.0`                | Address to listen on. Use `127.0.0.1` when it sits behind a reverse proxy on the same machine. |
 | `DATA_FILE`   | `./data/wishlists.json`  | Where the lists are saved. |
-| `NODE_ENV`    | (none)                   | Set to `production` and the server refuses to start without `FAMILY_CODE`, so a missing passcode fails loudly instead of opening the lists to anyone. The Docker image sets this. |
 
 ## Hosting options
 
@@ -87,11 +96,11 @@ docker run -d --name christmaswishlist --restart unless-stopped \
   -v christmaswishlist-data:/data christmaswishlist
 ```
 
-The `christmaswishlist-data` volume keeps the lists when the container is rebuilt. The image runs in production mode, so it won't start without `FAMILY_CODE`.
+The `christmaswishlist-data` volume keeps the lists when the container is rebuilt. After the first start, `FAMILY_CODE` can be left out: the passcodes live in the volume.
 
 ### Platforms like Render, Railway or Fly.io
 
-Point the platform at this folder (or the Dockerfile). Set `FAMILY_CODE`, and attach a **persistent disk/volume** with `DATA_FILE` set to a path on it (for example `/data/wishlists.json`). Without a persistent disk, the lists are wiped on each redeploy.
+Point the platform at this folder (or the Dockerfile). Set `FAMILY_CODE` for the first start, and attach a **persistent disk/volume** with `DATA_FILE` set to a path on it (for example `/data/wishlists.json`). Without a persistent disk, the lists are wiped on each redeploy.
 
 ## HTTPS
 
@@ -137,6 +146,6 @@ If you host it yourself some other way, ignore this file.
 
 - Behind a reverse proxy (Caddy, nginx) the server reads the visitor's address from the end of `X-Forwarded-For`, but only for requests coming from this machine or a private network. Make sure your proxy sets that header; Caddy does by default.
 - Nothing records who marked an item as bought. The data file does show which items are bought, so don't peek at it if you want your own gifts to stay a surprise.
-- The data file also holds any personal links not used yet, and everyone's "Got a gift" checks, so keep it (and the backups) private.
+- The data file also holds every group's passcode and key (the key is what a phone keeps instead of the passcode, and what an invite link carries), any personal and start-a-group links not used yet, and everyone's "Got a gift" checks, so keep it (and the backups) private. To change a group's passcode or name, stop the server and edit the file.
 - Run only **one copy** of the server per data file.
 - Open pages check for other people's changes every 15 seconds, and when you come back to the tab.

@@ -614,3 +614,118 @@ test("switching person on the same device never shows the last person's checks",
   }
   await page.context().close();
 });
+
+
+/* ---------- starting a group ---------- */
+
+const startScreen = page => page.getByRole('dialog', { name: 'Start your group' });
+
+test('the admin box shows only in admin mode, with the passcode, the invite link and a start-a-group link', async () => {
+  const me = await person('Ada Admin');
+  const page = await device({ me });
+  await banner(page).getByText('Ada Admin', { exact: true }).waitFor();
+  const box = page.locator('#adminBox');
+  assert.ok(await box.isHidden(), 'hidden without admin mode');
+  for (let i = 0; i < 5; i++) await nobody(page).click();
+  await box.waitFor();
+  assert.ok((await box.textContent()).includes('Passcode: ' + CODE));
+
+  await box.getByRole('button', { name: 'Invite link' }).click();
+  const invite = page.getByRole('dialog', { name: 'Invite link' });
+  assert.strictEqual(await invite.getByLabel('Link').inputValue(), base + '/?join=' + KEY);
+  await invite.getByRole('button', { name: 'Close' }).click();
+
+  await box.getByRole('button', { name: 'Start-a-group link' }).click();
+  const startDlg = page.getByRole('dialog', { name: 'Start-a-group link' });
+  await startDlg.getByText('They\'ll never see this group.').waitFor();
+  const url = await startDlg.getByLabel('Link').inputValue();
+  assert.match(url, new RegExp('^' + base.replace(/[.]/g, '\\.') + '/\\?start=[\\w-]+$'));
+  const token = new URL(url).searchParams.get('start');
+  assert.ok((await api('GET', '/api/starts/' + token)).suggestion, 'the link works');
+  await startDlg.getByRole('button', { name: 'Close' }).click();
+
+  await banner(page).getByRole('button', { name: 'Admin off' }).click();
+  assert.ok(await box.isHidden());
+  await page.context().close();
+});
+
+test('a start link walks someone through making a group, then they are in it as themselves, with admin off', async () => {
+  await person('Fiona Family');
+  const { token } = await api('POST', '/api/starts');
+  const page = await device({ me: await person('Hugo Host'), admin: true });
+  await banner(page).getByText('Hugo Host', { exact: true }).waitFor();
+  await page.goto(base + '/?start=' + token);
+  const dlg = startScreen(page);
+  await dlg.waitFor();
+  assert.strictEqual(new URL(page.url()).search, '', 'the start link is tidied out of the address bar');
+  assert.match(await dlg.getByLabel('A word for your passcode').inputValue(), /^[a-z]+-[a-z]+$/);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
+  assert.ok(await dlg.isVisible(), "Escape can't skip it");
+
+  await dlg.getByLabel("Your group's name").fill('The Garcias');
+  await dlg.getByLabel('A word for your passcode').fill('!!!');
+  await dlg.getByLabel('Your name').fill('Maria');
+  await dlg.getByRole('button', { name: 'Create group' }).click();
+  await dlg.getByText('Please pick a word for your passcode.').waitFor();
+
+  await dlg.getByLabel('A word for your passcode').fill('garcia');
+  await dlg.getByRole('button', { name: 'Create group' }).click();
+  const code = dlg.locator('#sgCode');
+  await code.waitFor();
+  assert.match(await code.textContent(), /^garcia-\d+$/);
+  await dlg.getByText('tap the word "Nobody" at the top 5 times').waitFor();
+
+  await dlg.getByRole('button', { name: 'Open the lists' }).click();
+  await banner(page).getByText('Maria', { exact: true }).waitFor();
+  assert.deepStrictEqual(await title(page), ['The Garcias Wishlists', 'The Garcias Wishlists']);
+  assert.ok(await dlg.isHidden());
+  assert.ok(await who(page).isHidden());
+  assert.ok(await page.locator('#adminBox').isHidden());
+  assert.ok(await banner(page).getByRole('button', { name: 'Admin off' }).isHidden());
+  for (const name of ['Fiona Family', 'Hugo Host']) assert.strictEqual(await page.getByText(name).count(), 0, name + ' is in the other group');
+  assert.deepStrictEqual(await page.evaluate(() => localStorage.getItem('wishlist.admin')), '');
+  await page.context().close();
+});
+
+test('a used start link says so and leaves the phone as it was', async () => {
+  const { token } = await api('POST', '/api/starts');
+  await api('POST', '/api/starts/' + token, { name: 'Used', word: 'used', you: 'Uri' });
+  const me = await person('Ulla Used');
+  const page = await device({ me });
+  await banner(page).getByText('Ulla Used', { exact: true }).waitFor();
+  await page.goto(base + '/?start=' + token);
+  await page.locator('#status', { hasText: 'already been used' }).waitFor();
+  await card(page, 'Ulla Used').waitFor();
+  assert.ok(await startScreen(page).isHidden());
+  assert.strictEqual(await banner(page).locator('strong').textContent(), 'Ulla Used');
+  assert.deepStrictEqual(await title(page), ['Family Wishlists', 'Family Wishlists']);
+  assert.deepStrictEqual(await page.evaluate(() => [localStorage.getItem('wishlist.key'), localStorage.getItem('wishlist.me')]), [KEY, me]);
+  await page.context().close();
+});
+
+for (const screen of SCREENS) {
+  test(`on a ${screen.name}, the start screen fits and its buttons are big enough to tap`, async () => {
+    const { token } = await api('POST', '/api/starts');
+    const page = await device({ key: '', screen });
+    await page.goto(base + '/?start=' + token);
+    const dlg = startScreen(page);
+    const check = async step => {
+      const sideways = await page.evaluate(() => [document.documentElement, document.getElementById('dlgStart')].some(e => e.scrollWidth > e.clientWidth));
+      assert.strictEqual(sideways, false, `nothing scrolls sideways (${step})`);
+      const tooSmall = await dlg.locator('button').evaluateAll(els => els.filter(e => e.offsetParent).map(e => e.getBoundingClientRect()).filter(r => r.height < 40 || r.width < 40).length);
+      assert.strictEqual(tooSmall, 0, `buttons are big enough (${step})`);
+    };
+    await dlg.getByLabel("Your group's name").waitFor();
+    const sizes = await dlg.locator('input').evaluateAll(els => els.map(e => parseFloat(getComputedStyle(e).fontSize)));
+    assert.ok(sizes.every(s => s >= 16), `fields are at least 16px, got ${sizes}`);
+    await check('form');
+    await dlg.getByLabel("Your group's name").fill('The Very Long Named Extended Family of Fitzgeralds');
+    await dlg.getByLabel('Your name').fill('Bartholomew');
+    await dlg.getByRole('button', { name: 'Create group' }).tap();
+    await dlg.locator('#sgCode').waitFor();
+    await check('done');
+    await page.context().close();
+  });
+}

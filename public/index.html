@@ -132,6 +132,13 @@ dialog.full::backdrop{background:var(--paper)}
 .join .row{display:flex;gap:8px}
 .join input{font-size:18px;flex:1}
 .whobox .actions{justify-content:start}
+.whobox form.step{padding:0}
+.whobox strong{color:var(--ink);overflow-wrap:anywhere}
+/* Admin mode only: this group's passcode and links. */
+.adminbox{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;background:var(--card);border:1px dashed var(--green);border-radius:10px;padding:8px 8px 8px 16px;margin-bottom:16px}
+.adminbox p{margin:0;flex:1 1 220px;overflow-wrap:anywhere}
+.adminbox .actions{margin:0;justify-content:start}
+.field small{color:var(--soft);font-size:15px}
 .whobox .actions button{min-height:56px;font-size:18px}
 body.busy{cursor:progress}body.busy button{pointer-events:none;opacity:.7}
 footer{color:var(--soft);font-size:14px;text-align:center;padding:0 16px 40px;text-wrap:balance}
@@ -161,6 +168,10 @@ footer{color:var(--soft);font-size:14px;text-align:center;padding:0 16px 40px;te
   <div class="holly" aria-hidden="true"><svg width="56" height="28" viewBox="0 0 44 22"><path d="M21 12C17 4 9 3 3 6c3 1 3 4 1 6 4 0 6 2 6 5 3-3 7-4 11-5Z" fill="#2f6b4f"/><path d="M23 12c4-8 12-9 18-6-3 1-3 4-1 6-4 0-6 2-6 5-3-3-7-4-11-5Z" fill="#1d4d3a"/><circle cx="19" cy="14" r="3.4" fill="#b81d34"/><circle cx="25" cy="14" r="3.4" fill="#b81d34"/><circle cx="22" cy="9.5" r="3.4" fill="#d22b43"/></svg></div>
 </header>
 <main>
+  <section class="adminbox" id="adminBox" aria-label="Admin" hidden>
+    <p>Passcode: <strong id="abCode"></strong></p>
+    <div class="actions"><button class="ghost" type="button" id="abInvite">Invite link</button><button class="ghost" type="button" id="abStart">Start-a-group link</button></div>
+  </section>
   <div class="status" id="status" role="status"></div>
   <div class="bar">
     <span class="hint" id="hint">Loading lists…</span>
@@ -203,6 +214,24 @@ footer{color:var(--soft);font-size:14px;text-align:center;padding:0 16px 40px;te
     <h3 id="sTitle" tabindex="-1"></h3>
     <p id="sBody"></p>
     <div class="actions"><button class="primary" type="button" id="sYes">Yes, that's me</button><button class="ghost" type="button" id="sNo">No, go back</button></div>
+  </div>
+</div></dialog>
+
+<dialog id="dlgStart" class="full" aria-labelledby="sgTitle"><div class="whobox">
+  <form class="step" id="startForm">
+    <h3 id="sgTitle" tabindex="-1">Start your group</h3>
+    <p class="status" id="sgNote" role="status"></p>
+    <p>Name your group and write your own name. You'll add everyone else afterwards.</p>
+    <label class="field"><span>Your group's name</span><input id="sgName" maxlength="40" required autocomplete="off" placeholder="The Garcias"></label>
+    <label class="field"><span>A word for your passcode</span><input id="sgWord" maxlength="30" required autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="sgWordHint"><small id="sgWordHint">Keep this one or write your own. We'll add a number to it.</small></label>
+    <label class="field"><span>Your name</span><input id="sgYou" maxlength="40" required autocomplete="off"></label>
+    <div class="actions"><button class="primary" id="sgCreate">Create group</button></div>
+  </form>
+  <div class="step" id="startDone" hidden>
+    <h3 id="sdTitle" tabindex="-1">Your group is ready</h3>
+    <p>Your group's passcode is <strong id="sgCode"></strong>. Keep it to open the lists on another phone or computer.</p>
+    <p>To invite people, tap the word "Nobody" at the top 5 times to turn on admin mode. You'll find your invite link and this passcode there.</p>
+    <div class="actions"><button class="primary" type="button" id="sgOpen">Open the lists</button></div>
   </div>
 </div></dialog>
 
