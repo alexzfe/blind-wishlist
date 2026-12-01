@@ -10,7 +10,7 @@ const net = require('node:net');
 const { chromium } = require('playwright');
 
 const CODE = 'maple-sled-cocoa-42';
-let server, base, dir, browser;
+let server, base, dir, browser, KEY;
 
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wishlist-e2e-'));
@@ -26,6 +26,7 @@ before(async () => {
   });
   const executablePath = process.env.CHROME || (fs.existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
   browser = await chromium.launch({ executablePath });
+  KEY = (await (await fetch(base + '/api/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: CODE }) })).json()).key;
 }, { timeout: 30000 });
 
 after(async () => {
@@ -42,40 +43,47 @@ const SCREENS = [
   { name: 'tablet sideways', viewport: { width: 1180, height: 820 }, isMobile: true }
 ];
 
-// A family member's device. With a passcode already entered unless told otherwise. Without `me` it doesn't know who it is yet.
+// A family member's device. Already unlocked (it holds the group's key) unless told otherwise. Without `me` it doesn't know who it is yet.
+// `oldCode` makes it a phone from before groups, which kept the typed passcode instead of a key.
 // `admin` starts it in admin mode, as if "Nobody" had been tapped 5 times.
 // Pass a screen from SCREENS to make it a touch phone or tablet; otherwise it's a desktop browser.
-async function device({ code = CODE, me, screen, admin } = {}) {
+async function device({ key = KEY, oldCode, me, screen, admin } = {}) {
   const ctx = await browser.newContext(screen ? { viewport: screen.viewport, isMobile: screen.isMobile, hasTouch: true } : {});
-  await ctx.addInitScript(([c, m, a]) => {
+  await ctx.addInitScript(([k, c, m, a]) => {
     if (sessionStorage.getItem('seeded')) return; // only before the first load, so reloads keep what the page saved
     sessionStorage.setItem('seeded', '1');
+    if (k) localStorage.setItem('wishlist.key', k);
     if (c) localStorage.setItem('wishlist.code', c);
     if (m) localStorage.setItem('wishlist.me', m);
     if (a) localStorage.setItem('wishlist.admin', '1');
-  }, [code, me, admin]);
+  }, [key, oldCode, me, admin]);
   const page = await ctx.newPage();
   await page.goto(base);
   return page;
 }
 
-// Sets up lists straight through the API, so each test starts from its own data.
-async function api(method, p, body) {
-  const r = await fetch(base + p, { method, headers: { 'Content-Type': 'application/json', 'X-Family-Code': CODE }, body: body && JSON.stringify(body) });
+// Sets up lists straight through the API, so each test starts from its own data. In the Family group unless given another group's key.
+async function api(method, p, body, key = KEY) {
+  const r = await fetch(base + p, { method, headers: { 'Content-Type': 'application/json', 'X-Group-Key': key }, body: body && JSON.stringify(body) });
   return r.json();
 }
-async function person(name, wishes = []) {
-  const { id } = await api('POST', '/api/people', { name });
-  for (const title of wishes) await api('POST', '/api/items', { personId: id, title });
+async function person(name, wishes = [], key = KEY) {
+  const { id } = await api('POST', '/api/people', { name }, key);
+  for (const title of wishes) await api('POST', '/api/items', { personId: id, title }, key);
   return id;
+}
+// A second group, started through a start-a-group link, with `you` as its first person. Gives { key, personId, code }.
+async function makeGroup(name, you = 'Gia') {
+  const { token } = await api('POST', '/api/starts');
+  return api('POST', '/api/starts/' + token, { name, word: 'otter', you });
 }
 
 const card = (page, name) => page.locator('section.card').filter({ has: page.locator('h2', { hasText: new RegExp('^' + name + '( \\(you\\))?$') }) });
 const wish = (page, owner, title) => card(page, owner).locator('li.item').filter({ hasText: title });
 
 test('the passcode keeps the lists locked until the right one is entered, then the first person can start', async () => {
-  const page = await device({ code: '' });
-  const dlg = page.getByRole('dialog', { name: 'Family passcode' });
+  const page = await device({ key: '' });
+  const dlg = page.getByRole('dialog', { name: 'Passcode' });
   await dlg.getByLabel('Passcode').fill('wrong');
   await dlg.getByRole('button', { name: 'Open the lists' }).click();
   await dlg.getByText("That passcode didn't work").waitFor();
@@ -83,7 +91,7 @@ test('the passcode keeps the lists locked until the right one is entered, then t
   await dlg.getByLabel('Passcode').fill(CODE);
   await dlg.getByRole('button', { name: 'Open the lists' }).click();
   const who = page.getByRole('dialog', { name: 'Who are you?' });
-  await who.getByLabel('Write your name to start the family lists').fill('Ana');
+  await who.getByLabel("Write your name to start your group's lists").fill('Ana');
   await who.getByRole('button', { name: 'Join' }).click();
   await who.getByText('Join as Ana?').waitFor();
   await who.getByRole('button', { name: "Yes, that's me" }).click();
@@ -316,7 +324,7 @@ test('"Not you?" lets someone switch, or go back to who they were', async () => 
   await page.context().close();
 });
 
-async function linkFor(id) { return (await api('POST', `/api/people/${id}/link`)).link; }
+async function linkFor(id, key = KEY) { return (await api('POST', `/api/people/${id}/link`, undefined, key)).link; }
 
 test('a personal link signs its person in once, and a forwarded copy no longer works', async () => {
   const quinn = await person('Quinn'); const rex = await person('Rex');
@@ -329,12 +337,12 @@ test('a personal link signs its person in once, and a forwarded copy no longer w
   assert.strictEqual(await banner(rexPage).locator('strong').textContent(), 'Rex');
 
   // Quinn's new phone doesn't have the passcode: the link signs it in anyway, without asking, and shows Quinn's own checks.
-  await fetch(base + `/api/people/${rex}/got-gift`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Family-Code': CODE, 'X-Viewer': quinn }, body: '{"value":true}' });
-  const page = await device({ code: '' });
+  await fetch(base + `/api/people/${rex}/got-gift`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Group-Key': KEY, 'X-Viewer': quinn }, body: '{"value":true}' });
+  const page = await device({ key: '' });
   await page.goto(base + '/?link=' + link);
   await banner(page).getByText('Quinn', { exact: true }).waitFor();
   await card(page, 'Rex').getByRole('button', { name: 'Got a gift for Rex', pressed: true }).waitFor();
-  assert.ok(await page.getByRole('dialog', { name: 'Family passcode' }).isHidden());
+  assert.ok(await page.getByRole('dialog', { name: 'Passcode' }).isHidden());
   assert.ok(await who(page).isHidden());
   assert.strictEqual(new URL(page.url()).search, '', 'the link is tidied out of the address bar');
   await page.reload(); // the phone remembers the passcode, so it stays signed in
@@ -346,13 +354,82 @@ test('a personal link signs its person in once, and a forwarded copy no longer w
   await who(other).getByText('That personal link was already used').waitFor();
 
   // And a forwarded copy on a phone without the passcode still has to ask for it.
-  const stranger = await device({ code: '' });
+  const stranger = await device({ key: '' });
   await stranger.goto(base + '/?link=' + link);
-  const code = stranger.getByRole('dialog', { name: 'Family passcode' });
+  const code = stranger.getByRole('dialog', { name: 'Passcode' });
   await code.getByLabel('Passcode').fill(CODE);
   await code.getByRole('button', { name: 'Open the lists' }).click();
   await who(stranger).getByText('That personal link was already used').waitFor();
   for (const p of [page, other, rexPage, stranger]) await p.context().close();
+});
+
+/* ---------- groups ---------- */
+
+const title = async page => [await page.locator('h1').textContent(), await page.title()];
+
+test('a phone from before groups, holding only the old passcode, opens the lists as the same person without being asked anything', async () => {
+  const me = await person('Old Phone Olga');
+  const page = await device({ key: '', oldCode: CODE, me });
+  await banner(page).getByText('Old Phone Olga', { exact: true }).waitFor();
+  assert.ok(await page.getByRole('dialog', { name: 'Passcode' }).isHidden());
+  assert.ok(await who(page).isHidden());
+  const kept = await page.evaluate(() => [localStorage.getItem('wishlist.key'), localStorage.getItem('wishlist.code')]);
+  assert.deepStrictEqual(kept, [KEY, null]);
+  await page.context().close();
+});
+
+test('the title is the group\'s name followed by "Wishlists"', async () => {
+  const page = await device({ me: await person('Tito') });
+  await banner(page).getByText('Tito', { exact: true }).waitFor();
+  assert.deepStrictEqual(await title(page), ['Family Wishlists', 'Family Wishlists']);
+  await page.context().close();
+});
+
+test('an invite link opens its group on "Who are you?" without the passcode', async () => {
+  const g = await makeGroup('Ortiz', 'Inés');
+  const page = await device({ key: '' });
+  await page.goto(base + '/?join=' + g.key);
+  await who(page).getByRole('button', { name: 'Inés', exact: true }).waitFor();
+  assert.ok(await page.getByRole('dialog', { name: 'Passcode' }).isHidden());
+  assert.deepStrictEqual(await title(page), ['Ortiz Wishlists', 'Ortiz Wishlists']);
+  assert.strictEqual(new URL(page.url()).search, '', 'the invite is tidied out of the address bar');
+  await page.reload(); // the phone keeps the group's key
+  await who(page).getByRole('button', { name: 'Inés', exact: true }).waitFor();
+  await page.context().close();
+});
+
+test('an invite link for another group moves a signed-in phone to that group, and a broken one leaves it where it was', async () => {
+  const g = await makeGroup('Lindqvist', 'Lars');
+  const me = await person('Ivan Invite');
+  const page = await device({ me, admin: true });
+  await banner(page).getByText('Ivan Invite', { exact: true }).waitFor();
+
+  await page.goto(base + '/?join=nonsense');
+  await page.locator('#status', { hasText: 'invite link' }).waitFor();
+  assert.strictEqual(await banner(page).locator('strong').textContent(), 'Ivan Invite');
+  assert.deepStrictEqual(await title(page), ['Family Wishlists', 'Family Wishlists']);
+
+  await page.goto(base + '/?join=' + g.key);
+  await who(page).getByRole('button', { name: 'Lars', exact: true }).waitFor();
+  assert.strictEqual(await who(page).getByRole('button', { name: 'Ivan Invite', exact: true }).count(), 0);
+  assert.deepStrictEqual(await title(page), ['Lindqvist Wishlists', 'Lindqvist Wishlists']);
+  assert.deepStrictEqual(await page.evaluate(() => [localStorage.getItem('wishlist.key'), localStorage.getItem('wishlist.me'), localStorage.getItem('wishlist.admin')]), [g.key, '', '']);
+  await page.context().close();
+});
+
+test('a personal link from another group moves a signed-in phone over as that person', async () => {
+  const g = await makeGroup('Nakamura', 'Hana');
+  const ken = await person('Ken', [], g.key);
+  const link = await linkFor(ken, g.key);
+  const page = await device({ me: await person('Paula Phone') });
+  await banner(page).getByText('Paula Phone', { exact: true }).waitFor();
+  await page.goto(base + '/?link=' + link);
+  await banner(page).getByText('Ken', { exact: true }).waitFor();
+  await card(page, 'Hana').waitFor();
+  assert.strictEqual(await card(page, 'Paula Phone').count(), 0);
+  assert.deepStrictEqual(await title(page), ['Nakamura Wishlists', 'Nakamura Wishlists']);
+  assert.ok(await who(page).isHidden());
+  await page.context().close();
 });
 
 test("a card's personal link stays the same until it is used", async () => {

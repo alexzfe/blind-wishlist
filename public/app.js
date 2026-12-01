@@ -1,7 +1,7 @@
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const store = {get(k){try{return localStorage.getItem(k)}catch{return null}}, set(k,v){try{localStorage.setItem(k,v)}catch{}}};
+const store = {get(k){try{return localStorage.getItem(k)}catch{return null}}, set(k,v){try{localStorage.setItem(k,v)}catch{}}, del(k){try{localStorage.removeItem(k)}catch{}}};
 
 let people = [], items = [], loaded = false, busy = 0;
 // "Got a gift": the people this viewer already has a gift for (from the server, theirs alone), and which of those
@@ -13,10 +13,16 @@ let me = store.get('wishlist.me') || '';
 let admin = store.get('wishlist.admin') === '1';
 // A personal link (/?link=<secret>) signs this device in as one person, and works only once, so a forwarded copy can't.
 // It stands in for the passcode too. The page's script uses it up, not loading the page, so a chat app's link preview can't.
-let linkToken = new URLSearchParams(location.search).get('link') || '';
+const params = new URLSearchParams(location.search);
+let linkToken = params.get('link') || '';
 let linkNote = '';
-function dropLink() { linkToken = ''; history.replaceState(null, '', location.pathname + location.hash); }
-let code = store.get('wishlist.code') || '';
+// An invite link (/?join=<key>) opens its group on this device without the passcode, switching groups if need be.
+let joinKey = params.get('join') || '';
+function dropParams() { history.replaceState(null, '', location.pathname + location.hash); }
+function dropLink() { linkToken = ''; dropParams(); }
+// The group's key, which this device got once for the passcode (or from a link) and sends with every request.
+let key = store.get('wishlist.key') || '';
+let group = { name: '', code: '' };
 let editing = null;
 let saves = 0; // counts saves, so a refresh that started before one doesn't draw old lists over it
 let askingCode = false;
@@ -24,10 +30,10 @@ let askingCode = false;
 /* ---------- talking to the server ---------- */
 
 class AuthError extends Error {}
-async function api(method, path, body) {
+async function api(method, path, body, withKey = key) {
   const r = await fetch(path, {
     method,
-    headers: { 'Content-Type': 'application/json', 'X-Family-Code': code, 'X-Viewer': me }, // X-Viewer: whose private checks come back
+    headers: { 'Content-Type': 'application/json', 'X-Group-Key': withKey, 'X-Viewer': me }, // X-Viewer: whose private checks come back
     body: body ? JSON.stringify(body) : undefined
   });
   let j = {};
@@ -48,7 +54,7 @@ function host(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } cat
 function showErr(msg) { $('status').textContent = msg || ''; }
 
 function apply(data) {
-  people = data.people || []; items = data.items || []; gotGift = new Set(data.gotGift || []); loaded = true;
+  group = data.group || group; people = data.people || []; items = data.items || []; gotGift = new Set(data.gotGift || []); loaded = true;
   render();
 }
 
@@ -61,27 +67,39 @@ async function write(method, path, body) {
     if (r && r.data && me === asked) apply(r.data); // drawn for whoever was "me" when it was sent; after a switch, the refresh draws instead
     return r;
   } catch (e) {
-    if (e instanceof AuthError) { showErr("That change wasn't saved because the passcode is needed. Enter it, then try again."); askCode(true); }
+    if (e instanceof AuthError) { showErr("That change wasn't saved because the passcode is needed. Enter it, then try again."); askCode(); }
     else { showErr(e.message + ' Please try again.'); refresh(); }
   } finally {
     busy--; if (!busy) document.body.classList.remove('busy');
   }
 }
 
-// people is null when the lists couldn't load because this device has no passcode yet. Says whether it signed in.
+// Moves this device to another group (or the same one afresh) as personId, or as nobody yet ('') for an invite.
+// Admin mode and the last person's checks don't come along.
+function switchGroup(newKey, personId) {
+  key = newKey; store.set('wishlist.key', key);
+  me = personId; store.set('wishlist.me', me);
+  admin = false; store.set('wishlist.admin', '');
+  gotGift.clear(); opened.clear();
+  return refresh();
+}
+
+// people is null when the lists couldn't load because this device has no key yet. Says whether it signed in.
 async function useLink(people) {
-  // A device that already knows who it is leaves the link alone, so it still works for the person it was meant for.
-  const current = people && people.find(p => p.id === me);
-  if (current) { dropLink(); showErr(`This device is already signed in as ${current.name}, so the personal link wasn't used. Not ${current.name}? Tap "Switch" at the top.`); return false; }
   const t = linkToken; linkToken = ''; // cleared first, so two overlapping refreshes can't both use it
   try {
-    const r = await api('POST', `/api/links/${encodeURIComponent(t)}`);
-    me = r.personId; store.set('wishlist.me', me);
-    if (r.code) { code = r.code; store.set('wishlist.code', code); }
+    // A device already signed in to the link's group as one of its people is told so, and the link stays unused,
+    // so it still works for the person it was meant for. Anywhere else, the link signs this device in (switching groups if need be).
+    const r = await api('POST', `/api/links/${encodeURIComponent(t)}`, { key, me });
     dropLink();
+    await switchGroup(r.key, r.personId);
     return true;
   } catch (e) {
-    if (e.status === 410) { dropLink(); linkNote = "That personal link was already used, so it can't sign anyone in. Tap your name below, or ask for a new link."; }
+    if (e.status === 409) {
+      const name = ((people || []).find(p => p.id === me) || {}).name || 'someone';
+      dropLink(); showErr(`This device is already signed in as ${name}, so the personal link wasn't used. Not ${name}? Tap "Switch" at the top.`);
+    }
+    else if (e.status === 410) { dropLink(); linkNote = "That personal link was already used, so it can't sign anyone in. Tap your name below, or ask for a new link."; }
     else { linkNote = "Couldn't check your personal link just now. Reload the page to try again, or tap your name below."; } // the link stays in the address bar for the reload
     return false;
   }
@@ -92,13 +110,13 @@ async function refresh() {
   try {
     const data = (await api('GET', '/api/data')).data;
     if (saves !== before || me !== asked) return; // a save finished meanwhile, or this device switched person (that refreshes again)
-    if (linkToken && await useLink(data.people)) return refresh(); // signed in by the link: fetch again, with their checks
+    if (linkToken && await useLink(data.people)) return; // signed in by the link, which fetched again with their checks
     apply(data);
   }
   catch (e) {
     if (e instanceof AuthError) {
-      if (linkToken && await useLink(null)) return refresh(); // the link brought the passcode with it
-      askCode(!!code);
+      if (linkToken && await useLink(null)) return; // the link brought the group's key with it
+      askCode();
     }
     else if (!loaded) $('hint').textContent = "Couldn't reach the lists. Check your connection and reload the page.";
   }
@@ -106,20 +124,61 @@ async function refresh() {
 
 /* ---------- passcode ---------- */
 
-function askCode(wasWrong) {
+function askCode(msg) {
   if (askingCode) return;
   askingCode = true;
   $('hint').textContent = '';
-  $('codeMsg').textContent = wasWrong ? "That passcode didn't work. Check with whoever sent you the link." : 'Enter the family passcode to see the lists. You only need to do this once on this device.';
+  $('codeMsg').textContent = msg || "Enter your group's passcode to see the lists. You only need to do this once on this device.";
   const d = $('dlgCode');
   $('codeIn').value = '';
   d.returnValue = '';
   d.addEventListener('close', () => {
     askingCode = false;
-    if (d.returnValue === 'ok') { code = $('codeIn').value.trim(); store.set('wishlist.code', code); refresh(); }
+    if (d.returnValue === 'ok') unlock($('codeIn').value);
     else if (!loaded) $('hint').textContent = 'The lists are locked. Reload the page to enter the passcode.';
   }, { once: true });
   d.showModal();
+}
+// Trades the typed passcode for the group's key. Only the key is kept on this device.
+async function unlock(code) {
+  try { key = (await api('POST', '/api/unlock', { code })).key; store.set('wishlist.key', key); refresh(); }
+  catch (e) {
+    if (e instanceof AuthError) askCode("That passcode didn't work. Check with whoever sent you the link.");
+    else askCode(e.status === 429 ? e.message : "Couldn't reach the lists. Check your connection and try again.");
+  }
+}
+
+/* ---------- starting up ---------- */
+
+// An invite link: open its group if the key still works, or stay where this device was.
+async function useJoin() {
+  const j = joinKey; joinKey = '';
+  if (j === key) return dropParams();
+  try {
+    await api('GET', '/api/data', undefined, j);
+    dropParams();
+    await switchGroup(j, '');
+    return true;
+  } catch (e) {
+    if (!(e instanceof AuthError)) { $('hint').textContent = "Couldn't check the invite link just now. Reload the page to try again."; return true; }
+    dropParams();
+    const msg = "That invite link doesn't work any more. Ask for a new one.";
+    if (key) showErr(msg); else askCode(msg);
+  }
+}
+
+async function start() {
+  // A phone from before groups kept the typed passcode. Trade it for the key once, so it opens as before without asking.
+  const old = store.get('wishlist.code');
+  if (old && !key) {
+    try { key = (await api('POST', '/api/unlock', { code: old })).key; store.set('wishlist.key', key); store.del('wishlist.code'); }
+    catch (e) {
+      if (e instanceof AuthError) store.del('wishlist.code'); // it no longer opens anything, so ask for the passcode
+      else if (e.status === 429) { $('hint').textContent = 'Too many tries. Try again later.'; return; } // kept for the next load
+    }
+  }
+  if (joinKey && await useJoin()) return;
+  refresh();
 }
 
 /* ---------- drawing ---------- */
@@ -136,6 +195,7 @@ const nameOf = id => (people.find(p => p.id === id) || {}).name;
 function render() {
   $('adminOff').hidden = !admin;
   if (!loaded) return;
+  document.querySelector('h1').textContent = document.title = `${group.name} Wishlists`;
   if (me && !nameOf(me)) { me = ''; store.set('wishlist.me', ''); gotGift.clear(); opened.clear(); }
   $('meBar').hidden = !me;
   if (me) { $('meName').textContent = nameOf(me); $('meChange').textContent = `Not ${nameOf(me)}? Switch`; }
@@ -223,7 +283,7 @@ function askWho() {
   if (d.open) return;
   $('whoPicks').innerHTML = [...people].sort((a, b) => a.name.localeCompare(b.name)).map(p => `<button type="button" data-pick="${esc(p.id)}">${esc(p.name)}</button>`).join('');
   $('whoPicks').hidden = !people.length;
-  $('joinLabel').textContent = people.length ? 'Not on the list? Write your name' : 'Write your name to start the family lists';
+  $('joinLabel').textContent = people.length ? 'Not on the list? Write your name' : "Write your name to start your group's lists";
   $('whoBack').hidden = !me;
   $('whoBack').textContent = `Go back, I'm ${nameOf(me)}`;
   $('joinName').value = '';
@@ -295,7 +355,7 @@ async function openLink(p) {
   const r = await write('POST', `/api/people/${encodeURIComponent(p.id)}/link`);
   if (!r) return;
   $('lTitle').textContent = `${p.name}'s personal link`;
-  $('lBody').textContent = `Send this to ${p.name} only. It works once: the first phone or tablet to open it is signed in as ${p.name}, and then the link stops working. They won't need the family passcode.`;
+  $('lBody').textContent = `Send this to ${p.name} only. It works once: the first phone or tablet to open it is signed in as ${p.name}, and then the link stops working. They won't need the passcode.`;
   $('lUrl').value = `${location.origin}/?link=${encodeURIComponent(r.link)}`;
   $('lCopy').textContent = 'Copy link';
   $('dlgLink').showModal();
@@ -379,7 +439,7 @@ document.addEventListener('click', async ev => {
   }
 });
 
-refresh();
+start();
 // Pick up other people's changes every 15 seconds while the page is open and visible.
 setInterval(() => { if (!busy && !document.hidden && !document.querySelector('dialog[open]')) refresh(); }, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && !document.querySelector('dialog[open]')) refresh(); });

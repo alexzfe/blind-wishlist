@@ -6,7 +6,7 @@
 <link rel="icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.png">
 <meta name="apple-mobile-web-app-title" content="Wishlists">
-<title>Family Christmas Wishlists</title>
+<title>Wishlists</title>
 <style>
 /* Fonts are served from this server (SIL OFL, licence in /public/fonts). Fraunces is used for headings only; everything else uses the device's own font. */
 @font-face{font-family:Fraunces;font-weight:300 700;font-display:swap;src:url(/fonts/fraunces-latin.woff2) format("woff2");unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
@@ -152,7 +152,7 @@ footer{color:var(--soft);font-size:14px;text-align:center;padding:0 16px 40px;te
   <div class="top">
     <div>
       <p class="kicker">Merry Christmas</p>
-      <h1>Family Christmas Wishlists</h1>
+      <h1>Wishlists</h1>
       <p class="intro">Add what you'd love this year. When you buy something off someone's list, mark it so nobody doubles up. <span id="nobody">Nobody</span> sees who bought it.</p>
       <p class="adminnote" id="adminNote" role="status"></p>
     </div>
@@ -167,7 +167,7 @@ footer{color:var(--soft);font-size:14px;text-align:center;padding:0 16px 40px;te
   </div>
   <div class="grid" id="grid"></div>
 </main>
-<footer>Keep this link in the family. Purchases are anonymous, and your own list never shows what's been bought.</footer>
+<footer>Keep this link in the group. Purchases are anonymous, and your own list never shows what's been bought.</footer>
 
 <dialog id="dlgPerson" aria-labelledby="pTitle"><form method="dialog" id="fPerson">
   <h3 id="pTitle">Add a person</h3>
@@ -214,7 +214,7 @@ footer{color:var(--soft);font-size:14px;text-align:center;padding:0 16px 40px;te
 </form></dialog>
 
 <dialog id="dlgCode" aria-labelledby="kTitle" aria-describedby="codeMsg"><form method="dialog">
-  <h3 id="kTitle">Family passcode</h3>
+  <h3 id="kTitle">Passcode</h3>
   <p id="codeMsg"></p>
   <label class="field"><span>Passcode</span><input id="codeIn" type="password" maxlength="100" autocomplete="current-password" required></label>
   <div class="actions"><button class="primary" value="ok">Open the lists</button></div>
