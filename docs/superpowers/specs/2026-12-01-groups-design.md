@@ -51,7 +51,7 @@ From CLAUDE.md: Node 22+ standard library only, `node:test`, `public/` served as
 ### Inside a group
 
 - Everything works as it does today, scoped to the group: Who are you?, wishes, bought marks, Got a gift, personal links, admin mode.
-- **The page title uses the group's name.** *(My call: the title reads "<name> Christmas Wishlists", and Alex's family is named "Family", so its title stays exactly "Family Christmas Wishlists".)* Text that says "family passcode" becomes just "passcode".
+- **The page title uses the group's name.** **The title reads "<name> Wishlists", with no "Christmas"** (Alex's call). Alex's family is named "Family", so its title becomes "Family Wishlists". Text that says "family passcode" becomes just "passcode".
 - **In admin mode only**, a group can see its passcode and its invite-someone link, and make a start-a-group link. Exact placement is the builder's call, as long as it is admin-only and adds nothing for everyday users.
 
 ### Three kinds of link
