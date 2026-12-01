@@ -165,10 +165,39 @@ function itemFields(b) {
 
 /* ---------- API ---------- */
 
-// Open to anyone, since they are how a device gets its key. Every other route needs a group's key.
+/* ---------- starting a group ---------- */
+
+// Passcode words: lowercase letters and numbers, with one "-" for each run of anything else.
+const cleanWord = s => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+
+// <word>-<n>, with n a random free number from 1 to 99 (never 4 or 13). Past 99 only once those are all taken.
+function makeCode(word) {
+  const taken = new Set(db.groups.map(g => normCode(g.code)));
+  const free = n => !taken.has(normCode(word + '-' + n));
+  const small = [];
+  for (let n = 1; n <= 99; n++) if (n !== 4 && n !== 13 && free(n)) small.push(n);
+  let n = small.length ? small[crypto.randomInt(small.length)] : 100;
+  while (!free(n)) n++;
+  return word + '-' + n;
+}
+
+const ADJECTIVES = ['snowy', 'merry', 'jolly', 'frosty', 'cosy', 'golden', 'starry', 'twinkly', 'sparkly', 'happy'];
+const NOUNS = ['reindeer', 'snowman', 'sleigh', 'candle', 'cocoa', 'mitten', 'holly', 'star', 'robin', 'pinecone'];
+const pick = list => list[crypto.randomInt(list.length)];
+
+function needStart(token) {
+  const s = db.starts.find(x => x.token === token);
+  if (!s) throw new HttpError(410, 'This link has already been used.');
+  return s;
+}
+
+/* ---------- API ---------- */
+
+// Open to anyone, since they are how a device gets its key or starts a group. Every other route needs a group's key.
 const UNLOCK = /^\/api\/unlock$/;
 const LINK_USE = /^\/api\/links\/([\w-]+)$/;
-const PUBLIC = [UNLOCK, LINK_USE];
+const START_USE = /^\/api\/starts\/([\w-]+)$/;
+const PUBLIC = [['POST', UNLOCK], ['POST', LINK_USE], ['GET', START_USE], ['POST', START_USE]];
 
 // Each handler gets the body, the id from the path, who is asking (viewer), their group (g, null on public routes) and the request.
 const routes = [
@@ -248,6 +277,38 @@ const routes = [
     delete p.link;
     save();
     return { key: g.key, personId: p.id };
+  }],
+
+  // A one-time link for starting a new group, to send to another family. Only the newest 100 are kept.
+  ['POST', /^\/api\/starts$/, () => {
+    const token = crypto.randomBytes(18).toString('base64url');
+    db.starts = [...db.starts, { token, createdAt: Date.now() }].slice(-100);
+    save();
+    return { token };
+  }],
+
+  ['GET', START_USE, (b, token) => {
+    needStart(token);
+    return { suggestion: pick(ADJECTIVES) + '-' + pick(NOUNS) };
+  }],
+
+  // Using it makes the group and its first person, and hands back the new group's key and passcode.
+  ['POST', START_USE, (b, token) => {
+    const start = needStart(token);
+    const name = clean(b.name, 40);
+    if (!name) throw new HttpError(400, 'Please name your group.');
+    const word = cleanWord(b.word);
+    if (!word) throw new HttpError(400, 'Please pick a word for your passcode.');
+    const you = clean(b.you, 40);
+    if (!you) throw new HttpError(400, 'Please enter your name.');
+    if (db.groups.length >= 100) throw new HttpError(400, "There's no room for more groups. Ask whoever runs the site.");
+    const g = { id: crypto.randomUUID(), name, code: makeCode(word), key: newKey(), createdAt: Date.now() };
+    const personId = crypto.randomUUID();
+    db.groups.push(g);
+    db.people.push({ id: personId, groupId: g.id, name: you, createdAt: Date.now() });
+    db.starts = db.starts.filter(x => x !== start);
+    save();
+    return { key: g.key, personId, code: g.code };
   }],
 
   // "I've got a gift for this person": a private check, kept for the viewer only.
@@ -364,7 +425,7 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/api/')) {
       // Only accept JSON writes from this page (blocks cross-site form posts).
       if (req.method !== 'GET' && !(req.headers['content-type'] || '').startsWith('application/json')) throw new HttpError(415, 'Bad request.');
-      const open = PUBLIC.some(re => re.test(p));
+      const open = PUBLIC.some(([method, re]) => method === req.method && re.test(p));
       const g = open ? null : groupByKey(req.headers['x-group-key']);
       if (!open && !g) throw new HttpError(401, 'Please enter the passcode.');
       for (const [method, re, handler] of routes) {

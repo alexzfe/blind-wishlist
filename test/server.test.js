@@ -368,3 +368,72 @@ test("a personal link switches a device from another group, but a device already
   assert.strictEqual(fresh.status, 200);
   assert.deepStrictEqual(await fresh.json(), { key: A.key, personId: 'a2' });
 }));
+
+
+/* ---------- Start links ---------- */
+
+// A start link, made by someone already in a group, and what it gives when used.
+const newStart = async (s, key) => (await (await post('/api/starts', {}, s.base, { 'X-Group-Key': key })).json()).token;
+const useStart = (s, token, body) => post(`/api/starts/${token}`, body, s.base);
+const makeGroup = async (s, key, word, name = 'G', you = 'Me') => (await (await useStart(s, await newStart(s, key), { name, word, you })).json());
+
+test('a start link makes a new group with its first person, signed in by the answer, and then stops working', () => withServer(twoGroups(), noCode, async s => {
+  const token = await newStart(s, A.key);
+  const look = await fetch(`${s.base}/api/starts/${token}`);
+  assert.strictEqual(look.status, 200);
+  assert.match((await look.json()).suggestion, /^[a-z]+-[a-z]+$/);
+
+  const r = await useStart(s, token, { name: 'The Garcias', word: 'Garcia', you: 'Maria' });
+  assert.strictEqual(r.status, 200);
+  const { key, personId, code } = await r.json();
+  assert.match(code, /^garcia-\d+$/);
+  assert.notStrictEqual(key, A.key);
+  const theirs = await dataAs(personId, s.base, key);
+  assert.strictEqual(theirs.group.name, 'The Garcias');
+  assert.deepStrictEqual(theirs.people.map(p => p.name), ['Maria']);
+  assert.ok(!(await dataAs('', s.base, A.key)).people.some(p => p.name === 'Maria'), 'the new group is walled off from A');
+  assert.strictEqual((await post('/api/unlock', { code }, s.base)).status, 200, 'its passcode works');
+
+  const lookAgain = await fetch(`${s.base}/api/starts/${token}`);
+  assert.strictEqual(lookAgain.status, 410);
+  assert.deepStrictEqual(await lookAgain.json(), { error: 'This link has already been used.' });
+  assert.strictEqual((await useStart(s, token, { name: 'Again', word: 'again', you: 'X' })).status, 410);
+}));
+
+test('making a start link needs a key', () => withServer(twoGroups(), noCode, async s => {
+  assert.strictEqual((await post('/api/starts', {}, s.base)).status, 401);
+  assert.strictEqual((await post('/api/starts', {}, s.base, { 'X-Group-Key': 'made-up' })).status, 401);
+}));
+
+test('a passcode word is cleaned, and a word with nothing left is refused without using up the link', () => withServer(twoGroups(), noCode, async s => {
+  assert.match((await makeGroup(s, A.key, '  Garcia Family! ')).code, /^garcia-family-\d+$/);
+  const token = await newStart(s, A.key);
+  const bad = await useStart(s, token, { name: 'G', word: '!!!', you: 'Me' });
+  assert.strictEqual(bad.status, 400);
+  assert.deepStrictEqual(await bad.json(), { error: 'Please pick a word for your passcode.' });
+  for (const [body, error] of [[{ word: 'w', you: 'Me' }, 'Please name your group.'], [{ name: 'G', word: 'w' }, 'Please enter your name.']]) {
+    const r = await useStart(s, token, body);
+    assert.strictEqual(r.status, 400);
+    assert.deepStrictEqual(await r.json(), { error });
+  }
+  assert.strictEqual((await useStart(s, token, { name: 'G', word: 'ok', you: 'Me' })).status, 200, 'the link still works');
+}));
+
+test('passcode numbers never repeat, never use 4 or 13, and go past 99 only when 1 to 99 are used up', () => withServer(null, withCode, async s => {
+  const key = await unlock(CODE, s.base);
+  const nums = [];
+  for (let i = 0; i < 97; i++) nums.push(Number((await makeGroup(s, key, 'elf')).code.split('-')[1]));
+  assert.strictEqual(new Set(nums).size, 97);
+  assert.ok(nums.every(n => n >= 1 && n <= 99 && n !== 4 && n !== 13), String(nums));
+  assert.ok(Number((await makeGroup(s, key, 'ELF')).code.split('-')[1]) >= 100);
+}));
+
+test('there can be at most 100 groups', () => withServer(null, withCode, async s => {
+  const key = await unlock(CODE, s.base);
+  for (let i = 1; i < 100; i++) assert.ok((await makeGroup(s, key, 'g')).code);
+  const token = await newStart(s, key);
+  const r = await useStart(s, token, { name: 'One too many', word: 'more', you: 'Me' });
+  assert.strictEqual(r.status, 400);
+  assert.deepStrictEqual(await r.json(), { error: "There's no room for more groups. Ask whoever runs the site." });
+  assert.strictEqual((await fetch(`${s.base}/api/starts/${token}`)).status, 200, 'the link is not used up');
+}));
