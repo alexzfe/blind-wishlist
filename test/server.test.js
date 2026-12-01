@@ -419,6 +419,14 @@ test('a passcode word is cleaned, and a word with nothing left is refused withou
   assert.strictEqual((await useStart(s, token, { name: 'G', word: 'ok', you: 'Me' })).status, 200, 'the link still works');
 }));
 
+test('a long passcode word is cut to 30 characters without leaving a dash at the end', () => withServer(twoGroups(), noCode, async s => {
+  const { code } = await makeGroup(s, A.key, 'a'.repeat(29) + ' bbbbb'); // the 30th character is the space, which becomes "-"
+  assert.match(code, /^[a-z0-9]+(-[a-z0-9]+)*-\d+$/);
+  const word = code.replace(/-\d+$/, '');
+  assert.ok(word.length <= 30, word);
+  assert.strictEqual(word, 'a'.repeat(29));
+}));
+
 test('passcode numbers never repeat, never use 4 or 13, and go past 99 only when 1 to 99 are used up', () => withServer(null, withCode, async s => {
   const key = await unlock(CODE, s.base);
   const nums = [];

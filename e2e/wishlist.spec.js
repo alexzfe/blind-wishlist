@@ -689,6 +689,26 @@ test('a start link walks someone through making a group, then they are in it as 
   await page.context().close();
 });
 
+test('a reload on the "Your group is ready" step still lands in the new group as its first person', async () => {
+  const { token } = await api('POST', '/api/starts');
+  const page = await device({ me: await person('Rita Reload') });
+  await banner(page).getByText('Rita Reload', { exact: true }).waitFor();
+  await page.goto(base + '/?start=' + token);
+  const dlg = startScreen(page);
+  await dlg.waitFor();
+  await dlg.getByLabel("Your group's name").fill('The Reloads');
+  await dlg.getByLabel('A word for your passcode').fill('reload');
+  await dlg.getByLabel('Your name').fill('Rosa');
+  await dlg.getByRole('button', { name: 'Create group' }).click();
+  await dlg.locator('#sgCode').waitFor();
+  await page.reload();
+  await banner(page).getByText('Rosa', { exact: true }).waitFor();
+  assert.deepStrictEqual(await title(page), ['The Reloads Wishlists', 'The Reloads Wishlists']);
+  assert.ok(await startScreen(page).isHidden());
+  assert.strictEqual(await page.getByText('Rita Reload').count(), 0, 'the old group is out of sight');
+  await page.context().close();
+});
+
 test('a used start link says so and leaves the phone as it was', async () => {
   const { token } = await api('POST', '/api/starts');
   await api('POST', '/api/starts/' + token, { name: 'Used', word: 'used', you: 'Uri' });

@@ -146,6 +146,6 @@ If you host it yourself some other way, ignore this file.
 
 - Behind a reverse proxy (Caddy, nginx) the server reads the visitor's address from the end of `X-Forwarded-For`, but only for requests coming from this machine or a private network. Make sure your proxy sets that header; Caddy does by default.
 - Nothing records who marked an item as bought. The data file does show which items are bought, so don't peek at it if you want your own gifts to stay a surprise.
-- The data file also holds every group's passcode and key (the key is what a phone keeps instead of the passcode, and what an invite link carries), any personal and start-a-group links not used yet, and everyone's "Got a gift" checks, so keep it (and the backups) private. To change a group's passcode or name, stop the server and edit the file.
+- The data file also holds every group's passcode and key (the key is what a phone keeps instead of the passcode, and what an invite link carries), any personal and start-a-group links not used yet, and everyone's "Got a gift" checks, so keep it (and the backups) private. To change a group's passcode or name, stop the server and edit the file. The invite link carries the group's key, so changing a group's "key" in the file retires the old invite link and signs every device in that group out (they type the passcode again).
 - Run only **one copy** of the server per data file.
 - Open pages check for other people's changes every 15 seconds, and when you come back to the tab.

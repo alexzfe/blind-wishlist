@@ -81,7 +81,7 @@ async function write(method, path, body) {
 function switchGroup(newKey, personId) {
   key = newKey; store.set('wishlist.key', key);
   me = personId; store.set('wishlist.me', me);
-  admin = false; store.set('wishlist.admin', '');
+  admin = false; store.set('wishlist.admin', ''); showNote(''); // like setAdmin(false), without its extra render
   gotGift.clear(); opened.clear();
   return refresh();
 }
@@ -480,6 +480,8 @@ $('startForm').addEventListener('submit', async e => {
   b.disabled = true; $('sgNote').textContent = '';
   try {
     made = await api('POST', `/api/starts/${encodeURIComponent(starting)}`, { name: $('sgName').value, word: $('sgWord').value, you: $('sgYou').value }, '');
+    // Kept on the device at once, so a reload or a killed tab on the next step still opens the new group as them.
+    store.set('wishlist.key', made.key); store.set('wishlist.me', made.personId); store.set('wishlist.admin', '');
     $('sgCode').textContent = made.code;
     $('startForm').hidden = true; $('startDone').hidden = false; $('sdTitle').focus();
   } catch (err) {

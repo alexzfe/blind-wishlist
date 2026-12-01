@@ -105,11 +105,11 @@ const newKey = () => crypto.randomBytes(24).toString('base64url');
 const digest = s => crypto.createHash('sha256').update(String(s)).digest();
 
 // The group whose value matches, comparing equal-length digests so timing gives nothing away.
-// Every group is always checked, with no early exit.
+// Every group is always checked, with no early exit. A group with an empty value never matches.
 function findGroup(valueOf, given) {
   const want = digest(given);
   let found = null;
-  for (const g of db.groups) if (crypto.timingSafeEqual(digest(valueOf(g)), want)) found = g;
+  for (const g of db.groups) { const v = valueOf(g); if (crypto.timingSafeEqual(digest(v), want) && v) found = g; }
   return found;
 }
 const groupByCode = code => findGroup(g => normCode(g.code), normCode(code));
@@ -163,12 +163,10 @@ function itemFields(b) {
   return { title, url: cleanUrl(b.url), notes: clean(b.notes, 200) };
 }
 
-/* ---------- API ---------- */
-
 /* ---------- starting a group ---------- */
 
 // Passcode words: lowercase letters and numbers, with one "-" for each run of anything else.
-const cleanWord = s => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+const cleanWord = s => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 30).replace(/^-+|-+$/g, '');
 
 // <word>-<n>, with n a random free number from 1 to 99 (never 4 or 13). Past 99 only once those are all taken.
 function makeCode(word) {
