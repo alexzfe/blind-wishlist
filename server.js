@@ -366,6 +366,18 @@ function unlock(req, code) {
   return g;
 }
 
+// Pages opened before groups (v1.3 and older) send the typed passcode in X-Family-Code instead of a key. Accept it,
+// through unlock() so wrong ones count toward the locks, so a tab left open across that release keeps working.
+// Keep this until the log line below stops appearing after restarts, then remove it.
+let oldPageSeen = false;
+function oldPageGroup(req) {
+  const code = req.headers['x-family-code'];
+  if (!normCode(code)) return null;
+  const g = unlock(req, code);
+  if (!oldPageSeen) { oldPageSeen = true; console.log('A page from before groups (v1.3 or older) is still open somewhere.'); }
+  return g;
+}
+
 /* ---------- HTTP ---------- */
 
 const STATIC = {
@@ -425,7 +437,7 @@ const server = http.createServer(async (req, res) => {
       // Only accept JSON writes from this page (blocks cross-site form posts).
       if (req.method !== 'GET' && !(req.headers['content-type'] || '').startsWith('application/json')) throw new HttpError(415, 'Bad request.');
       const open = PUBLIC.some(([method, re]) => method === req.method && re.test(p));
-      const g = open ? null : groupByKey(req.headers['x-group-key']);
+      const g = open ? null : groupByKey(req.headers['x-group-key']) || oldPageGroup(req);
       if (!open && !g) throw new HttpError(401, 'Please enter the passcode.');
       for (const [method, re, handler] of routes) {
         const m = p.match(re);

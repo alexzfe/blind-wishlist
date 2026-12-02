@@ -457,3 +457,18 @@ test('there can be at most 100 groups', () => withServer(null, withCode, async s
   assert.deepStrictEqual(await r.json(), { error: "There's no room for more groups. Ask whoever runs the site." });
   assert.strictEqual((await fetch(`${s.base}/api/starts/${token}`)).status, 200, 'the link is not used up');
 }));
+
+// A tab opened before groups (v1.3 or older) still runs the old page, which sends the passcode itself in X-Family-Code.
+test('a page from before groups, sending the passcode itself, still gets its lists', async () => {
+  for (const code of [CODE, ' RIGHT-CODE ']) {
+    const r = await fetch(base + '/api/data', { headers: { 'X-Family-Code': code } });
+    assert.strictEqual(r.status, 200);
+    assert.ok(Array.isArray((await r.json()).data.people));
+  }
+});
+
+test('a wrong passcode in the old header is refused and counts toward the lockout', () => withServer(null, withCode, async s => {
+  const old = code => fetch(s.base + '/api/data', { headers: { 'X-Family-Code': code, 'X-Forwarded-For': '203.0.113.30' } });
+  for (let i = 0; i < 10; i++) assert.strictEqual((await old('guess' + i)).status, 401);
+  assert.strictEqual((await guess(s.base, CODE, '203.0.113.30')).status, 429);
+}));
