@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<!--
+The picture chat apps show when someone shares a link (public/og.png, 1200x630).
+Change the year or words here, then remake it from the project folder:
+  chromium --headless --hide-scrollbars --window-size=1200,630 --screenshot=public/og.png docs/og-card.html
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+@font-face{font-family:Fraunces;font-weight:300 700;src:url(../public/fonts/fraunces-latin.woff2) format("woff2")}
+@font-face{font-family:Fraunces;font-style:italic;font-weight:300 700;src:url(../public/fonts/fraunces-italic-latin.woff2) format("woff2")}
+html,body{margin:0;width:1200px;height:630px;overflow:hidden}
+body{background:#fbf6ec;color:#2b211c;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
+.stripe{height:28px;background:repeating-linear-gradient(-45deg,#b81d34 0 22px,#fffaf0 22px 44px)}
+main{flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 96px}
+.kicker{margin:0 0 14px;color:#a8182e;font-size:30px;font-weight:600;letter-spacing:.14em;text-transform:uppercase}
+h1{margin:0;font-family:Fraunces,Georgia,serif;font-style:italic;font-weight:500;font-size:136px;line-height:1.05;letter-spacing:-.01em;color:#1d4d3a}
+.holly{display:flex;align-items:center;gap:28px;margin:34px 0 30px;color:#e9dfcd}
+.holly::before,.holly::after{content:"";flex:1;border-top:3px solid currentColor}
+p{margin:0;color:#6f625a;font-size:38px}
+</style>
+</head>
+<body>
+<div class="stripe"></div>
+<main>
+  <p class="kicker">Christmas 2026</p>
+  <h1>Family Wishlists</h1>
+  <div class="holly"><svg width="132" height="66" viewBox="0 0 44 22"><path d="M21 12C17 4 9 3 3 6c3 1 3 4 1 6 4 0 6 2 6 5 3-3 7-4 11-5Z" fill="#2f6b4f"/><path d="M23 12c4-8 12-9 18-6-3 1-3 4-1 6-4 0-6 2-6 5-3-3-7-4-11-5Z" fill="#1d4d3a"/><circle cx="19" cy="14" r="3.4" fill="#b81d34"/><circle cx="25" cy="14" r="3.4" fill="#b81d34"/><circle cx="22" cy="9.5" r="3.4" fill="#d22b43"/></svg></div>
+  <p>Add your wishes, quietly claim gifts for others.</p>
+</main>
+</body>
+</html>
