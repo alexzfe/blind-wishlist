@@ -10,4 +10,6 @@ What simple means here:
 - **Self-contained.** The page loads fonts, images and scripts from this server only, with no outside calls.
 - **Group trust.** Each group has one shared passcode, and groups never see each other: a group's key opens only that group's lists. Everyone with a group's passcode can still change everything in that group through the server, and that's intended. To avoid accidents, the page hides renaming and removing people, and adding or editing wishes on other people's lists, unless admin mode is on (5 taps on "Nobody").
 
+- **Old pages keep working.** When a release changes how the page talks to the server, the server keeps accepting the old way until the logs show no old pages left. Open pages reload themselves after a release, but only at a quiet moment.
+
 When a fix or feature has a simple version and a thorough one, build the simple one and mention the thorough one to the user. If something can't be done without a package, a build step, a database or a new service, stop and ask before adding it.

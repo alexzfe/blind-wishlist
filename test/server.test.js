@@ -472,3 +472,10 @@ test('a wrong passcode in the old header is refused and counts toward the lockou
   for (let i = 0; i < 10; i++) assert.strictEqual((await old('guess' + i)).status, 401);
   assert.strictEqual((await guess(s.base, CODE, '203.0.113.30')).status, 429);
 }));
+
+test('every response says which version of the page the server has', async () => {
+  const versions = await Promise.all(['/', '/app.js', '/api/data', '/nope'].map(async p =>
+    (await fetch(base + p, { headers: { 'X-Group-Key': KEY } })).headers.get('x-app-version')));
+  assert.match(versions[0], /^[0-9a-f]{12}$/);
+  assert.strictEqual(new Set(versions).size, 1);
+});

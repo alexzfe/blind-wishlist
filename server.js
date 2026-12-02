@@ -25,6 +25,10 @@ const HOST = process.env.HOST || '0.0.0.0';
 const DATA_FILE = path.resolve(process.env.DATA_FILE || path.join(__dirname, 'data', 'wishlists.json'));
 const FAMILY_CODE = (process.env.FAMILY_CODE || '').trim();
 const PUBLIC_DIR = path.join(__dirname, 'public');
+// Which page this server hands out. Sent with every answer, so a page left open across a release can tell and reload itself.
+const APP_VERSION = crypto.createHash('sha256')
+  .update(fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'))).update(fs.readFileSync(path.join(PUBLIC_DIR, 'app.js')))
+  .digest('hex').slice(0, 12);
 
 /* ---------- storage ---------- */
 
@@ -399,7 +403,7 @@ const SECURITY_HEADERS = {
 };
 
 function send(res, status, body, type = 'application/json; charset=utf-8', cache = 'no-store') {
-  res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': type, 'Cache-Control': cache });
+  res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': type, 'Cache-Control': cache, 'X-App-Version': APP_VERSION });
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 

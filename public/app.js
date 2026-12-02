@@ -38,11 +38,29 @@ async function api(method, path, body, withKey = key) {
     headers: { 'Content-Type': 'application/json', 'X-Group-Key': withKey, 'X-Viewer': me }, // X-Viewer: whose private checks come back
     body: body ? JSON.stringify(body) : undefined
   });
+  checkVersion(r.headers.get('X-App-Version'));
   let j = {};
   try { j = await r.json(); } catch {}
   if (r.status === 401) throw new AuthError(j.error || 'Passcode needed.');
   if (!r.ok) throw Object.assign(new Error(j.error || "That didn't save."), { status: r.status });
   return j;
+}
+
+// The page this tab runs is the version in the first answer it got. A different version later means a release happened:
+// reload at the next quiet moment (no dialog open, nothing saving), and at most once a minute in case it never settles.
+let appVersion = '', outdated = false;
+function checkVersion(v) {
+  if (!v) return;
+  if (!appVersion) appVersion = v;
+  else if (v !== appVersion && !outdated) { outdated = true; reloadIfSafe(); }
+}
+function reloadIfSafe() {
+  if (!outdated) return false;
+  let last = 0; try { last = Number(sessionStorage.getItem('wishlist.reloadedAt')) || 0; } catch {}
+  if (busy || document.querySelector('dialog[open]') || Date.now() - last < 60000) { showErr("The app was updated. It will refresh itself when you're done."); return false; }
+  try { sessionStorage.setItem('wishlist.reloadedAt', String(Date.now())); } catch {}
+  location.reload();
+  return true;
 }
 
 function safeUrl(u) {
@@ -495,6 +513,6 @@ $('dlgStart').addEventListener('close', () => { if (starting) setTimeout(() => $
 
 start();
 // Pick up other people's changes every 15 seconds while the page is open and visible.
-setInterval(() => { if (!busy && !document.hidden && !document.querySelector('dialog[open]')) refresh(); }, 15000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && !document.querySelector('dialog[open]')) refresh(); });
+setInterval(() => { if (!busy && !document.hidden && !document.querySelector('dialog[open]') && !reloadIfSafe()) refresh(); }, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && !document.querySelector('dialog[open]') && !reloadIfSafe()) refresh(); });
 }

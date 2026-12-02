@@ -749,3 +749,64 @@ for (const screen of SCREENS) {
     await page.context().close();
   });
 }
+
+// After a release the server's answers carry a new X-App-Version. This makes them look that way to one page.
+async function pretendUpdate(page, version = () => 'newer') {
+  await page.route('**/api/**', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), 'x-app-version': version() } });
+  });
+}
+// Prompts the page to check for changes now, as coming back to the tab does, instead of waiting 15 seconds.
+const comeBack = page => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+const UPDATED = "The app was updated. It will refresh itself when you're done.";
+
+test('after an update, an open page reloads itself when nothing is open', async () => {
+  const me = await person('Ivy', ['Kite']);
+  const page = await device({ me });
+  await wish(page, 'Ivy', 'Kite').waitFor();
+  await page.evaluate(() => { window.oldPage = true; });
+  await pretendUpdate(page);
+  const reloaded = page.waitForEvent('load');
+  await comeBack(page);
+  await reloaded;
+  assert.strictEqual(await page.evaluate(() => window.oldPage), undefined);
+  await wish(page, 'Ivy', 'Kite').waitFor();
+  await page.context().close();
+});
+
+test('after an update, a page with a form open waits, saves the wish, then reloads', async () => {
+  const me = await person('Jude');
+  const page = await device({ me });
+  await card(page, 'Jude').getByRole('button', { name: '+ Add a wish' }).click();
+  await page.evaluate(() => { window.oldPage = true; });
+  await pretendUpdate(page);
+  const dlg = page.getByRole('dialog', { name: 'Add a wish' });
+  await dlg.getByLabel('What is it?').fill('Mittens');
+  await dlg.getByRole('button', { name: 'Save' }).click();
+  await wish(page, 'Jude', 'Mittens').waitFor();
+  await page.locator('#status', { hasText: UPDATED }).waitFor();
+  assert.strictEqual(await page.evaluate(() => window.oldPage), true, 'no reload while saving');
+  const reloaded = page.waitForEvent('load');
+  await comeBack(page);
+  await reloaded;
+  await wish(page, 'Jude', 'Mittens').waitFor();
+  await page.context().close();
+});
+
+test('a version that keeps changing reloads the page at most once', async () => {
+  const me = await person('Kit', ['Drum']);
+  const page = await device({ me });
+  await wish(page, 'Kit', 'Drum').waitFor();
+  let loads = 0;
+  page.on('load', () => loads++);
+  await pretendUpdate(page, () => String(Math.random()));
+  const reloaded = page.waitForEvent('load');
+  await comeBack(page);
+  await reloaded;
+  await wish(page, 'Kit', 'Drum').waitFor();
+  for (let i = 0; i < 3; i++) { await comeBack(page); await page.waitForTimeout(300); }
+  assert.strictEqual(loads, 1);
+  await page.locator('#status', { hasText: UPDATED }).waitFor();
+  await page.context().close();
+});
