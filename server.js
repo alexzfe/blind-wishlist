@@ -373,6 +373,7 @@ const STATIC = {
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/icon.png': ['icon.png', 'image/png'],
+  '/og.png': ['og.png', 'image/png'],
   '/fonts/fraunces-latin.woff2': ['fonts/fraunces-latin.woff2', 'font/woff2'],
   '/fonts/fraunces-latin-ext.woff2': ['fonts/fraunces-latin-ext.woff2', 'font/woff2'],
   '/fonts/fraunces-italic-latin.woff2': ['fonts/fraunces-italic-latin.woff2', 'font/woff2']

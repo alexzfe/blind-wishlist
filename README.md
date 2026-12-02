@@ -5,6 +5,7 @@ A small self-hosted site where your family keeps Christmas wishlists and marks g
 - Needs only **Node.js 22 or newer**. There's nothing to `npm install`.
 - Everything is saved to one file, `data/wishlists.json`.
 - Made for phones and tablets as much as computers. "Add to Home Screen" gives it a "Wishlists" icon.
+- A shared link shows a Christmas-card picture in WhatsApp and other chat apps. To change the picture (say, for next year), edit `docs/og-card.html` and remake it with the command at the top of that file.
 - Self-contained: the page loads its fonts, icon and script from this server only.
 
 ## Run it

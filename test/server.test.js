@@ -107,6 +107,18 @@ test('the icon for phone home screens and browser tabs is served', async () => {
   assert.strictEqual(r.headers.get('content-type'), 'image/png');
 });
 
+test('a shared link shows a title, a description and a picture in chat apps', async () => {
+  const page = await (await fetch(base + '/')).text();
+  assert.match(page, /<meta property="og:title" content="Family Christmas Wishlists">/);
+  assert.match(page, /<meta property="og:description" content="[^"]+">/);
+  const img = page.match(/<meta property="og:image" content="https:\/\/[^/"]+(\/[^"]+)">/);
+  assert.ok(img, 'the picture has a full web address');
+  const r = await fetch(base + img[1]);
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.headers.get('content-type'), 'image/png');
+  assert.ok((await r.arrayBuffer()).byteLength < 300 * 1024, 'WhatsApp skips pictures over 300 KB');
+});
+
 test('a personal link works once, and asking for it again before then gives the same link', async () => {
   const h = { 'Content-Type': 'application/json', 'X-Group-Key': KEY };
   const send = (p, body) => post(p, body, base, { 'X-Group-Key': KEY });
